@@ -192,13 +192,37 @@ func (s *Server) adminOrgUnit(ctx context.Context, id, tenantID string) (map[str
 func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	groupType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	page, limit := adminPageParams(r)
+	offset := (page - 1) * limit
+
+	var total int
+	if err := s.store.DB.QueryRow(r.Context(), `
+		SELECT count(*) FROM groups g
+		WHERE g.tenant_id = $1
+		  AND ($2 = '' OR g.name ILIKE $3 OR g.email::text ILIKE $3 OR g.description ILIKE $3)
+		  AND ($4 = '' OR g.group_type = $4)
+		  AND ($5 = '' OR g.status = $5)
+	`, sess.ActiveTenantID, query, "%"+query+"%", groupType, status).Scan(&total); err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUPS", "Could not load groups")
+		return
+	}
+
 	rows, err := s.store.DB.Query(r.Context(), `
 		SELECT g.id::text, g.name, g.email::text, g.description, g.group_type, g.status,
-		       g.created_at, (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members
+		       g.privacy, g.hidden_from_gal, g.created_at,
+		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members,
+		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id AND gm.member_role = 'owner') AS owners,
+		       (SELECT count(*) FROM group_email_aliases ga WHERE ga.group_id = g.id AND ga.active) AS aliases
 		FROM groups g
-		WHERE g.tenant_id = $1 AND ($2 = '' OR g.name ILIKE $3 OR g.email::text ILIKE $3)
+		WHERE g.tenant_id = $1
+		  AND ($2 = '' OR g.name ILIKE $3 OR g.email::text ILIKE $3 OR g.description ILIKE $3)
+		  AND ($4 = '' OR g.group_type = $4)
+		  AND ($5 = '' OR g.status = $5)
 		ORDER BY g.name
-	`, sess.ActiveTenantID, query, "%"+query+"%")
+		LIMIT $6 OFFSET $7
+	`, sess.ActiveTenantID, query, "%"+query+"%", groupType, status, limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "GROUPS", "Could not load groups")
 		return
@@ -206,55 +230,140 @@ func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	groups := []map[string]any{}
 	for rows.Next() {
-		var id, name, email, description, groupType, status string
+		var id, name, email, description, groupType, groupStatus, privacy string
+		var hiddenFromGAL bool
 		var created time.Time
-		var members int
-		if rows.Scan(&id, &name, &email, &description, &groupType, &status, &created, &members) == nil {
-			groups = append(groups, map[string]any{"id": id, "name": name, "email": email, "description": description, "type": groupType, "status": status, "members": members, "createdAt": formatAdminTime(created)})
+		var members, owners, aliases int
+		if rows.Scan(&id, &name, &email, &description, &groupType, &groupStatus, &privacy,
+			&hiddenFromGAL, &created, &members, &owners, &aliases) == nil {
+			groups = append(groups, map[string]any{
+				"id": id, "name": name, "email": email, "description": description,
+				"type": groupType, "status": groupStatus, "privacy": privacy,
+				"hiddenFromGal": hiddenFromGAL, "members": members, "owners": owners,
+				"aliases": aliases, "createdAt": formatAdminTime(created),
+			})
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"groups": groups, "count": len(groups)})
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups, "count": len(groups), "total": total, "page": page, "limit": limit})
 }
 
 func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Name        string `json:"name"`
-		Email       string `json:"email"`
-		Description string `json:"description"`
-		Type        string `json:"type"`
+		Name                 string   `json:"name"`
+		Email                string   `json:"email"`
+		Description          string   `json:"description"`
+		Type                 string   `json:"type"`
+		Privacy              string   `json:"privacy"`
+		AllowExternalSenders bool     `json:"allowExternalSenders"`
+		SendCopiesToMembers  bool     `json:"sendCopiesToMembers"`
+		Moderated            bool     `json:"moderated"`
+		ModeratorEmail       string   `json:"moderatorEmail"`
+		HiddenFromGAL        bool     `json:"hiddenFromGal"`
+		JoinLeavePolicy      string   `json:"joinLeavePolicy"`
+		Aliases              []string `json:"aliases"`
+		OwnerEmails          []string `json:"ownerEmails"`
+		MemberEmails         []string `json:"memberEmails"`
 	}
-	if err := decodeJSON(w, r, &body, 64*1024); err != nil {
+	if err := decodeJSON(w, r, &body, 128*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
 		return
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	body.Email = strings.ToLower(strings.TrimSpace(body.Email))
-	if body.Name == "" || !strings.Contains(body.Email, "@") {
-		writeError(w, http.StatusBadRequest, "GROUP", "Group name and email are required")
+	if body.Name == "" || !looksLikeEmail(body.Email) {
+		writeError(w, http.StatusBadRequest, "GROUP", "Group name and a valid group email are required")
 		return
 	}
-	if body.Type == "" {
-		body.Type = "distribution"
-	}
-	if body.Type != "distribution" && body.Type != "security" && body.Type != "shared" {
+	groupType, ok := normalizeGroupType(body.Type)
+	if !ok {
 		writeError(w, http.StatusBadRequest, "TYPE", "Invalid group type")
 		return
 	}
-	_, groupDomain := splitEmail(body.Email)
-	if !s.adminDomainVerified(r.Context(), sess.ActiveTenantID, groupDomain) {
+	privacy, ok := normalizeGroupPrivacy(body.Privacy)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "PRIVACY", "Group privacy must be public or private")
+		return
+	}
+	joinPolicy, ok := normalizeGroupJoinPolicy(body.JoinLeavePolicy)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "JOIN_POLICY", "Join policy must be closed, open or approval")
+		return
+	}
+	aliases, err := normalizeGroupAliases(body.Email, body.Aliases)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ALIAS", err.Error())
+		return
+	}
+	if _, groupDomain := splitEmail(body.Email); !s.adminDomainVerified(r.Context(), sess.ActiveTenantID, groupDomain) {
 		writeError(w, http.StatusBadRequest, "GROUP", "Group email must use a verified organization domain")
 		return
 	}
-	if s.adminAddressInUse(r.Context(), body.Email) {
+	for _, address := range aliases {
+		_, aliasDomain := splitEmail(address)
+		if !s.adminDomainVerified(r.Context(), sess.ActiveTenantID, aliasDomain) {
+			writeError(w, http.StatusBadRequest, "ALIAS", "Alias "+address+" must use a verified organization domain")
+			return
+		}
+	}
+	if s.groupAddressInUse(r.Context(), body.Email) {
 		writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "That address is already in use")
 		return
 	}
+	for _, address := range aliases {
+		if s.groupAddressInUse(r.Context(), address) {
+			writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "Alias "+address+" is already in use")
+			return
+		}
+	}
+
+	moderatorID := ""
+	if body.Moderated {
+		moderatorEmail := strings.TrimSpace(body.ModeratorEmail)
+		if moderatorEmail == "" {
+			moderatorEmail = sess.User.Email
+		}
+		moderatorID, err = s.groupModeratorID(r.Context(), sess.ActiveTenantID, moderatorEmail)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "MODERATOR", "Choose an active moderator in this organization")
+			return
+		}
+	}
+
+	ownerEmails := normalizeGroupEmails(body.OwnerEmails)
+	if len(ownerEmails) == 0 {
+		ownerEmails = []string{normalizeEmailValue(sess.User.Email)}
+	}
+	memberEmails := normalizeGroupEmails(body.MemberEmails)
+	allEmails := append(append([]string{}, ownerEmails...), memberEmails...)
+	userIDs, missing, err := s.groupUserIDMap(r.Context(), sess.ActiveTenantID, allEmails)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUP", "Could not resolve group members")
+		return
+	}
+	if len(missing) > 0 {
+		writeError(w, http.StatusBadRequest, "MEMBER", "These users are not active members of this organization: "+strings.Join(missing, ", "))
+		return
+	}
+
+	ctx := r.Context()
+	tx, err := s.store.DB.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUP", "Could not create group")
+		return
+	}
+	defer tx.Rollback(ctx)
 	var id string
-	err := s.store.DB.QueryRow(r.Context(), `
-		INSERT INTO groups (tenant_id, name, email, description, group_type, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text
-	`, sess.ActiveTenantID, truncate(body.Name, 100), body.Email, truncate(strings.TrimSpace(body.Description), 500), body.Type, sess.User.ID).Scan(&id)
+	err = tx.QueryRow(ctx, `
+		INSERT INTO groups (tenant_id, name, email, description, group_type, status,
+		                    privacy, allow_external_senders, send_copies_to_members,
+		                    moderated, moderator_user_id, hidden_from_gal, join_leave_policy, created_by)
+		VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,NULLIF($10,'')::uuid,$11,$12,$13)
+		RETURNING id::text
+	`, sess.ActiveTenantID, truncate(body.Name, 100), body.Email,
+		truncate(strings.TrimSpace(body.Description), 500), groupType, privacy,
+		body.AllowExternalSenders, body.SendCopiesToMembers, body.Moderated,
+		moderatorID, body.HiddenFromGAL, joinPolicy, sess.User.ID).Scan(&id)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "GROUP_EXISTS", "That group email is already in use")
@@ -263,8 +372,43 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.recordAdminAudit(r.Context(), sess, sess.User, "admin.group_created", body.Email, "Created group", map[string]any{"groupId": id})
-	group, _ := s.adminGroupDetail(r.Context(), id, sess.ActiveTenantID)
+	if err := replaceGroupAliasesTx(ctx, tx, sess.ActiveTenantID, id, sess.User.ID, aliases); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "One of those aliases is already in use")
+		} else {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not save group aliases")
+		}
+		return
+	}
+	for _, email := range ownerEmails {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO group_members (group_id, user_id, member_role, added_by)
+			VALUES ($1,$2,'owner',$3)
+			ON CONFLICT (group_id,user_id) DO UPDATE SET member_role='owner'
+		`, id, userIDs[email], sess.User.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not add group owners")
+			return
+		}
+	}
+	for _, email := range memberEmails {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO group_members (group_id, user_id, member_role, added_by)
+			VALUES ($1,$2,'member',$3)
+			ON CONFLICT (group_id,user_id) DO NOTHING
+		`, id, userIDs[email], sess.User.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not add group members")
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUP", "Could not commit group")
+		return
+	}
+	s.recordAdminAudit(ctx, sess, sess.User, "admin.group_created", body.Email, "Created group", map[string]any{
+		"groupId": id, "type": groupType, "privacy": privacy, "aliases": len(aliases),
+		"owners": len(ownerEmails), "members": len(memberEmails),
+	})
+	group, _ := s.adminGroupDetail(ctx, id, sess.ActiveTenantID)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "group": group})
 }
 
@@ -281,14 +425,22 @@ func (s *Server) adminGetGroup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Name        *string `json:"name"`
-		Email       *string `json:"email"`
-		Description *string `json:"description"`
-		Type        *string `json:"type"`
-		Status      *string `json:"status"`
-		ScimRole    *string `json:"scimRole"`
+		Name                 *string   `json:"name"`
+		Email                *string   `json:"email"`
+		Description          *string   `json:"description"`
+		Type                 *string   `json:"type"`
+		Status               *string   `json:"status"`
+		ScimRole             *string   `json:"scimRole"`
+		Privacy              *string   `json:"privacy"`
+		AllowExternalSenders *bool     `json:"allowExternalSenders"`
+		SendCopiesToMembers  *bool     `json:"sendCopiesToMembers"`
+		Moderated            *bool     `json:"moderated"`
+		ModeratorEmail       *string   `json:"moderatorEmail"`
+		HiddenFromGAL        *bool     `json:"hiddenFromGal"`
+		JoinLeavePolicy      *string   `json:"joinLeavePolicy"`
+		Aliases              *[]string `json:"aliases"`
 	}
-	if err := decodeJSON(w, r, &body, 64*1024); err != nil {
+	if err := decodeJSON(w, r, &body, 128*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
 		return
 	}
@@ -316,6 +468,22 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	groupType := existing.GroupType
 	status := existing.Status
 	scimRole := existing.ScimRole
+	var privacy, joinPolicy, moderatorEmail, moderatorID string
+	var allowExternalSenders, sendCopiesToMembers, moderated, hiddenFromGAL bool
+	if err := tx.QueryRow(ctx, `
+		SELECT g.privacy, g.allow_external_senders, g.send_copies_to_members,
+		       g.moderated, COALESCE(g.moderator_user_id::text, ''), COALESCE(m.email::text, ''),
+		       g.hidden_from_gal, g.join_leave_policy
+		FROM groups g
+		LEFT JOIN users m ON m.id = g.moderator_user_id AND m.tenant_id = g.tenant_id
+		WHERE g.id = $1 AND g.tenant_id = $2
+	`, existing.ID, sess.ActiveTenantID).Scan(&privacy, &allowExternalSenders, &sendCopiesToMembers,
+		&moderated, &moderatorID, &moderatorEmail, &hiddenFromGAL, &joinPolicy); err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUP", "Could not load group settings")
+		return
+	}
+	replaceAliases := false
+	var aliasesToWrite []string
 	if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 		name = truncate(strings.TrimSpace(*body.Name), 100)
 	}
@@ -326,7 +494,7 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "EMAIL", "Group email must use a verified organization domain")
 			return
 		}
-		if email != existing.Email && s.adminAddressInUse(ctx, email) {
+		if email != existing.Email && s.groupAddressInUseExcept(ctx, email, existing.ID) {
 			writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "That address is already in use")
 			return
 		}
@@ -357,6 +525,74 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		scimRole = normalized
+	}
+	if body.Privacy != nil {
+		normalized, ok := normalizeGroupPrivacy(*body.Privacy)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "PRIVACY", "Group privacy must be public or private")
+			return
+		}
+		privacy = normalized
+	}
+	if body.JoinLeavePolicy != nil {
+		normalized, ok := normalizeGroupJoinPolicy(*body.JoinLeavePolicy)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "JOIN_POLICY", "Join policy must be closed, open or approval")
+			return
+		}
+		joinPolicy = normalized
+	}
+	if body.AllowExternalSenders != nil {
+		allowExternalSenders = *body.AllowExternalSenders
+	}
+	if body.SendCopiesToMembers != nil {
+		sendCopiesToMembers = *body.SendCopiesToMembers
+	}
+	if body.HiddenFromGAL != nil {
+		hiddenFromGAL = *body.HiddenFromGAL
+	}
+	if body.Moderated != nil || body.ModeratorEmail != nil {
+		if body.Moderated != nil {
+			moderated = *body.Moderated
+		}
+		if body.ModeratorEmail != nil {
+			moderatorEmail = normalizeEmailValue(*body.ModeratorEmail)
+		}
+		if moderated {
+			if moderatorEmail == "" {
+				moderatorEmail = normalizeEmailValue(sess.User.Email)
+			}
+			resolved, resolveErr := s.groupModeratorID(ctx, sess.ActiveTenantID, moderatorEmail)
+			if resolveErr != nil {
+				writeError(w, http.StatusBadRequest, "MODERATOR", "Choose an active moderator in this organization")
+				return
+			}
+			moderatorID = resolved
+			moderatorEmail = normalizeEmailValue(moderatorEmail)
+		} else {
+			moderatorID = ""
+			moderatorEmail = ""
+		}
+	}
+	if body.Aliases != nil {
+		normalized, aliasErr := normalizeGroupAliases(email, *body.Aliases)
+		if aliasErr != nil {
+			writeError(w, http.StatusBadRequest, "ALIAS", aliasErr.Error())
+			return
+		}
+		for _, address := range normalized {
+			_, aliasDomain := splitEmail(address)
+			if !s.adminDomainVerified(ctx, sess.ActiveTenantID, aliasDomain) {
+				writeError(w, http.StatusBadRequest, "ALIAS", "Alias "+address+" must use a verified organization domain")
+				return
+			}
+			if s.groupAddressInUseExcept(ctx, address, existing.ID) {
+				writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "Alias "+address+" is already in use")
+				return
+			}
+		}
+		aliasesToWrite = normalized
+		replaceAliases = true
 	}
 	// Role mappings are only meaningful on security groups. Clearing a stale
 	// mapping is always allowed so a type change can be completed safely.
@@ -398,6 +634,26 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if scimRole != existing.ScimRole {
 		addSet("scim_role", scimRole)
 	}
+	if body.Privacy != nil {
+		addSet("privacy", privacy)
+	}
+	if body.AllowExternalSenders != nil {
+		addSet("allow_external_senders", allowExternalSenders)
+	}
+	if body.SendCopiesToMembers != nil {
+		addSet("send_copies_to_members", sendCopiesToMembers)
+	}
+	if body.HiddenFromGAL != nil {
+		addSet("hidden_from_gal", hiddenFromGAL)
+	}
+	if body.JoinLeavePolicy != nil {
+		addSet("join_leave_policy", joinPolicy)
+	}
+	if body.Moderated != nil || body.ModeratorEmail != nil {
+		addSet("moderated", moderated)
+		args = append(args, moderatorID)
+		sets = append(sets, fmt.Sprintf("moderator_user_id = NULLIF($%d,'')::uuid", len(args)))
+	}
 	if len(sets) > 0 {
 		sets = append(sets, "updated_at = now()")
 		tag, execErr := tx.Exec(ctx, `UPDATE groups SET `+strings.Join(sets, ", ")+` WHERE id = $1 AND tenant_id = $2`, args...)
@@ -406,6 +662,16 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "That address is already in use")
 			} else {
 				writeError(w, http.StatusConflict, "GROUP", "Could not update group; email may already be in use")
+			}
+			return
+		}
+	}
+	if replaceAliases {
+		if err := replaceGroupAliasesTx(ctx, tx, sess.ActiveTenantID, existing.ID, sess.User.ID, aliasesToWrite); err != nil {
+			if isUniqueViolation(err) {
+				writeError(w, http.StatusConflict, "ADDRESS_EXISTS", "One of those aliases is already in use")
+			} else {
+				writeError(w, http.StatusInternalServerError, "GROUP", "Could not save group aliases")
 			}
 			return
 		}
@@ -630,11 +896,19 @@ func (s *Server) adminRemoveGroupMember(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map[string]any, error) {
 	var groupID, name, email, description, groupType, status, scimRole string
+	var privacy, moderatorEmail, joinPolicy string
+	var allowExternalSenders, sendCopiesToMembers, moderated, hiddenFromGAL bool
 	var created time.Time
 	err := s.store.DB.QueryRow(ctx, `
-		SELECT id::text, name, email::text, description, group_type, status, scim_role, created_at
-		FROM groups WHERE id = $1 AND tenant_id = $2
-	`, id, tenantID).Scan(&groupID, &name, &email, &description, &groupType, &status, &scimRole, &created)
+		SELECT g.id::text, g.name, g.email::text, g.description, g.group_type, g.status, g.scim_role,
+		       g.privacy, g.allow_external_senders, g.send_copies_to_members, g.moderated,
+		       COALESCE(m.email::text, ''), g.hidden_from_gal, g.join_leave_policy, g.created_at
+		FROM groups g
+		LEFT JOIN users m ON m.id = g.moderator_user_id AND m.tenant_id = g.tenant_id
+		WHERE g.id = $1 AND g.tenant_id = $2
+	`, id, tenantID).Scan(&groupID, &name, &email, &description, &groupType, &status, &scimRole,
+		&privacy, &allowExternalSenders, &sendCopiesToMembers, &moderated,
+		&moderatorEmail, &hiddenFromGAL, &joinPolicy, &created)
 	if err != nil {
 		return nil, err
 	}
@@ -650,14 +924,34 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 		return nil, err
 	}
 	members := []map[string]any{}
+	owners := []map[string]any{}
 	for rows.Next() {
 		var userID, userEmail, userName, initials, color, memberRole string
 		if rows.Scan(&userID, &userEmail, &userName, &initials, &color, &memberRole) == nil {
-			members = append(members, map[string]any{"id": userID, "email": userEmail, "name": userName, "initials": initials, "color": color, "memberRole": memberRole})
+			item := map[string]any{"id": userID, "email": userEmail, "name": userName, "initials": initials, "color": color, "memberRole": memberRole}
+			members = append(members, item)
+			if memberRole == "owner" {
+				owners = append(owners, item)
+			}
 		}
 	}
 	rows.Close()
-	return map[string]any{"id": groupID, "name": name, "email": email, "description": description, "type": groupType, "status": status, "scimRole": scimRole, "createdAt": formatAdminTime(created), "members": members, "memberCount": len(members)}, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	aliases, err := s.groupAliases(ctx, tenantID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"id": groupID, "name": name, "email": email, "description": description,
+		"type": groupType, "status": status, "scimRole": scimRole, "createdAt": formatAdminTime(created),
+		"privacy": privacy, "allowExternalSenders": allowExternalSenders,
+		"sendCopiesToMembers": sendCopiesToMembers, "moderated": moderated,
+		"moderatorEmail": moderatorEmail, "hiddenFromGal": hiddenFromGAL,
+		"joinLeavePolicy": joinPolicy, "aliases": aliases, "owners": owners,
+		"members": members, "memberCount": len(members), "ownerCount": len(owners),
+	}, nil
 }
 
 func (s *Server) adminListRoles(w http.ResponseWriter, r *http.Request) {

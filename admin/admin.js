@@ -1114,21 +1114,334 @@ async function bulkUsers(action) {
 async function renderGroups() {
   loading("Groups");
   try {
-    const data = await api("groups");
+    const data = await api("groups?limit=200");
+    state.groups = Array.isArray(data.groups) ? data.groups : [];
+    state.groupFilter = state.groupFilter || { q: "", type: "", status: "" };
     $("#viewRoot").innerHTML = `
       <div class="view-head"><div><h1>Groups</h1><p>Distribution, security and shared-mailbox groups for ${esc(state.activeTenant.name)}.</p></div>${can("groups.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-group">${icon("plus")}Create group</button></div>` : ""}</div>
-      ${(data.groups || []).length ? `<div class="entity-grid">${(data.groups || []).map((group) => `<article class="entity-card" data-group-id="${esc(group.id)}"><div class="entity-head"><span class="entity-icon">${icon("group")}</span><div class="entity-title"><b>${esc(group.name)}</b><small>${esc(group.email)}</small></div>${badge(group.status)}</div><p class="muted" style="font-size:11px;margin:0">${esc(group.description || "No description.")}</p><div class="entity-meta"><span>${esc(group.type)}</span><span>·</span><span>${group.members} member${group.members === 1 ? "" : "s"}</span><span class="spacer"></span>${icon("chevron-right")}</div></article>`).join("")}</div>` : `<div class="card card-pad"><div class="empty">${icon("group")}<h3>No groups yet</h3><p>Create a distribution list or security group to organize access.</p></div></div>`}`;
-    $$("[data-group-id]").forEach((card) => card.addEventListener("click", () => openGroupDrawer(card.dataset.groupId)));
+      <div class="group-toolbar">
+        <input class="input" id="groupSearch" type="search" placeholder="Search groups" aria-label="Search groups" value="${esc(state.groupFilter.q || "")}">
+        <select class="input" id="groupTypeFilter" aria-label="Filter by type">
+          <option value="">All types</option>
+          ${[["distribution", "Distribution"], ["security", "Mail-enabled security"], ["shared", "Shared mailbox"]].map(([value, label]) => `<option value="${value}" ${state.groupFilter.type === value ? "selected" : ""}>${label}</option>`).join("")}
+        </select>
+        <select class="input" id="groupStatusFilter" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="active" ${state.groupFilter.status === "active" ? "selected" : ""}>Active</option>
+          <option value="archived" ${state.groupFilter.status === "archived" ? "selected" : ""}>Archived</option>
+        </select>
+        <span class="spacer"></span>
+        <span class="group-count" id="groupCount"></span>
+      </div>
+      <div class="card card-pad" id="groupTableCard">
+        <div class="table-wrap">
+          <div class="table-scroll">
+            <table class="data">
+              <thead><tr><th>Name</th><th>Type</th><th>Privacy</th><th>Owners</th><th>Members</th><th>Status</th><th>Created</th></tr></thead>
+              <tbody id="groupRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+    $("#groupSearch")?.addEventListener("input", (event) => { state.groupFilter.q = event.target.value; renderGroupRows(); });
+    $("#groupTypeFilter")?.addEventListener("change", (event) => { state.groupFilter.type = event.target.value; renderGroupRows(); });
+    $("#groupStatusFilter")?.addEventListener("change", (event) => { state.groupFilter.status = event.target.value; renderGroupRows(); });
+    $('[data-action="new-group"]')?.addEventListener("click", openNewGroupWizard);
+    renderGroupRows();
   } catch (error) { viewError(error); }
 }
 
-function openNewGroupModal() {
+function renderGroupRows() {
+  const filter = state.groupFilter || { q: "", type: "", status: "" };
+  const query = String(filter.q || "").trim().toLowerCase();
+  const groups = (state.groups || []).filter((group) => {
+    if (query && !`${group.name} ${group.email} ${group.description || ""}`.toLowerCase().includes(query)) return false;
+    if (filter.type && group.type !== filter.type) return false;
+    if (filter.status && group.status !== filter.status) return false;
+    return true;
+  });
+  const rows = $("#groupRows");
+  if (!rows) return;
+  const count = $("#groupCount");
+  if (count) count.textContent = `${groups.length} group${groups.length === 1 ? "" : "s"}`;
+  if (!groups.length) {
+    rows.innerHTML = `<tr><td colspan="7"><div class="empty">${icon("group")}<h3>${(state.groups || []).length ? "No groups match these filters" : "No groups yet"}</h3><p>${(state.groups || []).length ? "Clear the search or filters to see the rest of the directory." : "Create a distribution list or security group to organize access."}</p>${(state.groups || []).length ? "" : (can("groups.manage") ? `<button class="btn primary" type="button" data-empty-new-group>${icon("plus")}Create group</button>` : "")}</div></td></tr>`;
+    $("[data-empty-new-group]")?.addEventListener("click", openNewGroupWizard);
+    return;
+  }
+  rows.innerHTML = groups.map((group) => `<tr class="clickable" data-group-id="${esc(group.id)}">
+    <td><div class="group-table-name"><span class="entity-icon">${icon("group")}</span><div><b>${esc(group.name)}</b><small>${esc(group.email)}</small></div></div></td>
+    <td>${esc(group.type === "security" ? "Mail-enabled security" : group.type === "shared" ? "Shared mailbox" : "Distribution")}</td>
+    <td>${esc(group.privacy === "public" ? "Public" : "Private")}</td>
+    <td>${Number(group.owners || 0)}</td>
+    <td>${Number(group.members || 0)}</td>
+    <td>${badge(group.status)}</td>
+    <td>${esc(formatDate(group.createdAt))}</td>
+  </tr>`).join("");
+  $$("[data-group-id]").forEach((card) => card.addEventListener("click", () => openGroupDrawer(card.dataset.groupId)));
+}
+
+function groupWizardDefaults() {
+  const usable = (state.domains || []).filter((domain) => domain.status === "verified" || domain.status === "manual");
+  return {
+    step: 0,
+    error: "",
+    data: {
+      type: "distribution",
+      name: "",
+      emailLocal: "",
+      emailDomain: usable[0]?.domain || state.activeTenant?.slug + ".test",
+      description: "",
+      aliases: [],
+      owners: state.admin?.email ? [state.admin.email] : [],
+      members: [],
+      privacy: "private",
+      allowExternalSenders: false,
+      sendCopiesToMembers: false,
+      moderated: false,
+      moderatorEmail: state.admin?.email || "",
+      hiddenFromGal: false,
+      joinLeavePolicy: "closed"
+    }
+  };
+}
+
+async function openNewGroupWizard() {
+  try {
+    if (!state.domains?.length) {
+      const data = await api("domains");
+      state.domains = data.domains || [];
+    }
+  } catch { /* Keep the wizard usable; domain validation still happens server-side. */ }
+  state.groupWizard = groupWizardDefaults();
   openModal({
     title: "Create group",
-    subtitle: "Groups have a real address in PostgreSQL. Delivery integration is separate.",
-    body: `<form id="newGroupForm"><div class="field-row"><label class="field"><span>Group name</span><input data-group-field="name" placeholder="Sales team" required></label><label class="field"><span>Group email</span><input data-group-field="email" type="email" placeholder="sales@${esc(state.activeTenant.slug)}.test" required></label></div><div class="field-row"><label class="field"><span>Type</span><select data-group-field="type"><option value="distribution">Distribution</option><option value="security">Security</option><option value="shared">Shared mailbox</option></select></label><label class="field"><span>Description</span><input data-group-field="description" placeholder="Customer-facing sales team"></label></div></form>`,
-    footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" data-modal-submit="newGroupForm">Create group</button>`
+    subtitle: "Set up the group, owners, members and delivery settings.",
+    wide: true,
+    body: `<div id="groupWizardBody"></div>`,
+    footer: `<div class="wizard-foot" id="groupWizardFoot"></div>`
   });
+  renderGroupWizard();
+}
+
+function groupWizardSteps() {
+  return ["Group type", "Basics", "Owners", "Members", "Settings", "Review"];
+}
+
+function groupWizardEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
+}
+
+function captureGroupWizardStep() {
+  const wizard = state.groupWizard;
+  if (!wizard) return;
+  if (wizard.step === 0) {
+    const selected = $('input[name="groupType"]:checked');
+    if (selected) wizard.data.type = selected.value;
+  } else if (wizard.step === 1) {
+    wizard.data.name = $("#groupWizardName")?.value.trim() || "";
+    wizard.data.emailLocal = $("#groupWizardLocal")?.value.trim().toLowerCase() || "";
+    wizard.data.emailDomain = $("#groupWizardDomain")?.value || "";
+    wizard.data.description = $("#groupWizardDescription")?.value.trim() || "";
+  } else if (wizard.step === 4) {
+    wizard.data.privacy = $("#groupWizardPrivacy")?.value || "private";
+    wizard.data.allowExternalSenders = $("#groupWizardExternal")?.getAttribute("aria-checked") === "true";
+    wizard.data.sendCopiesToMembers = $("#groupWizardCopies")?.getAttribute("aria-checked") === "true";
+    wizard.data.moderated = $("#groupWizardModerated")?.getAttribute("aria-checked") === "true";
+    wizard.data.moderatorEmail = $("#groupWizardModerator")?.value.trim() || "";
+    wizard.data.hiddenFromGal = $("#groupWizardHidden")?.getAttribute("aria-checked") === "true";
+    wizard.data.joinLeavePolicy = $("#groupWizardJoinPolicy")?.value || "closed";
+  }
+}
+
+function groupWizardValidateStep() {
+  const wizard = state.groupWizard;
+  if (!wizard) return "";
+  if (wizard.step === 1) {
+    if (!wizard.data.name) return "Give the group a name.";
+    if (!wizard.data.emailLocal) return "Enter the part of the address before @.";
+    if (!groupWizardEmail(`${wizard.data.emailLocal}@${wizard.data.emailDomain}`)) return "Enter a valid group email address.";
+  }
+  if (wizard.step === 2) {
+    if (!wizard.data.owners.length) return "Add at least one owner.";
+    const invalid = wizard.data.owners.find((email) => !groupWizardEmail(email));
+    if (invalid) return `Remove or correct the invalid owner address ${invalid}.`;
+  }
+  if (wizard.step === 3) {
+    const invalid = wizard.data.members.find((email) => !groupWizardEmail(email));
+    if (invalid) return `Remove or correct the invalid member address ${invalid}.`;
+  }
+  if (wizard.step === 4 && wizard.data.moderated && wizard.data.moderatorEmail && !groupWizardEmail(wizard.data.moderatorEmail)) {
+    return "Enter a valid moderator address.";
+  }
+  return "";
+}
+
+function groupWizardChipMarkup(kind, values) {
+  return values.length ? values.map((value) => `<span class="wizard-chip">${esc(value)}<button type="button" data-remove-wizard-chip="${esc(kind)}" data-wizard-chip-value="${esc(value)}" aria-label="Remove ${esc(value)}">${icon("x")}</button></span>`).join("") : `<span class="muted" style="font-size:10.5px">None yet.</span>`;
+}
+
+function bindGroupWizardChips() {
+  $$("[data-add-wizard-chip]").forEach((button) => button.addEventListener("click", () => {
+    const kind = button.dataset.addWizardChip;
+    const input = $(`[data-wizard-chip-input="${kind}"]`);
+    const value = String(input?.value || "").trim().toLowerCase();
+    if (!value) return;
+    if (!groupWizardEmail(value)) { state.groupWizard.error = `Enter a valid email address for ${kind === "aliases" ? "an alias" : kind === "owners" ? "an owner" : "a member"}.`; renderGroupWizard(); return; }
+    const list = state.groupWizard.data[kind];
+    if (!list.includes(value)) list.push(value);
+    input.value = "";
+    state.groupWizard.error = "";
+    renderGroupWizard();
+  }));
+  $$("[data-wizard-chip-input]").forEach((input) => input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); $(`[data-add-wizard-chip="${input.dataset.wizardChipInput}"]`)?.click(); }
+  }));
+  $$("[data-remove-wizard-chip]").forEach((button) => button.addEventListener("click", () => {
+    const kind = button.dataset.removeWizardChip;
+    const value = button.dataset.wizardChipValue;
+    state.groupWizard.data[kind] = state.groupWizard.data[kind].filter((item) => item !== value);
+    renderGroupWizard();
+  }));
+}
+
+function groupWizardTypeStep() {
+  const data = state.groupWizard.data;
+  const choices = [
+    ["distribution", "Distribution", "Creates one email address that delivers to every member. Best for announcements and team lists."],
+    ["security", "Mail-enabled security", "An email list that can also be mapped to an administrator role. Use it for protected operational groups."],
+    ["shared", "Shared mailbox", "Retains the existing shared-mailbox group behavior. Use this when converting an existing shared address."]
+  ];
+  return `<div class="wizard-panel"><h3>Choose a group type</h3><p>Pick the behavior that matches how the group will be used. You can change the type later, subject to role-mapping rules.</p><div class="type-choice-grid">${choices.map(([value, label, description]) => `<label class="type-choice ${data.type === value ? "selected" : ""}"><input type="radio" name="groupType" value="${value}" ${data.type === value ? "checked" : ""}><span><b>${label}</b><small>${description}</small></span></label>`).join("")}</div></div>`;
+}
+
+function groupWizardBasicsStep() {
+  const data = state.groupWizard.data;
+  const domains = (state.domains || []).filter((domain) => domain.status === "verified" || domain.status === "manual");
+  const domainOptions = (domains.length ? domains : [{ domain: data.emailDomain }]).map((domain) => `<option value="${esc(domain.domain)}" ${data.emailDomain === domain.domain ? "selected" : ""}>${esc(domain.domain)}</option>`).join("");
+  return `<div class="wizard-panel"><h3>Set up the basics</h3><p>Give the group a clear name and a real address on one of your verified domains.</p>
+    <div class="field-row"><label class="field"><span>Name</span><input class="input" id="groupWizardName" value="${esc(data.name)}" placeholder="Sales team" maxlength="100"></label><label class="field"><span>Description</span><input class="input" id="groupWizardDescription" value="${esc(data.description)}" placeholder="Customer-facing sales team" maxlength="500"></label></div>
+    <label class="field"><span>Group email</span><div class="field-row"><input class="input" id="groupWizardLocal" value="${esc(data.emailLocal)}" placeholder="sales" aria-label="Group email local part"><span style="align-self:center;color:var(--muted)">@</span><select class="input" id="groupWizardDomain" aria-label="Group email domain">${domainOptions}</select></div><small class="muted">The address must use a verified organization domain.</small></label>
+    <div class="wizard-section"><h4>Aliases <small class="muted">optional</small></h4><small>Additional addresses that deliver to the same group.</small><div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup("aliases", data.aliases)}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="aliases" type="email" placeholder="info@company.com" aria-label="Add group alias"><button class="btn secondary" type="button" data-add-wizard-chip="aliases">${icon("plus")}Add alias</button></div></div></div>
+  </div>`;
+}
+
+function groupWizardPeopleStep(kind) {
+  const data = state.groupWizard.data;
+  const owner = kind === "owners";
+  return `<div class="wizard-panel"><h3>${owner ? "Assign owners" : "Add members"}</h3><p>${owner ? "Owners can add or remove members and change group settings. At least one owner is required; two is recommended." : "Members receive group mail and can be added or removed later. You can skip this step and add members afterward."}</p>
+    <div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup(kind, data[kind])}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="${kind}" type="email" placeholder="user@company.com" aria-label="Add ${owner ? "owner" : "member"} email"><button class="btn secondary" type="button" data-add-wizard-chip="${kind}">${icon("plus")}Add ${owner ? "owner" : "member"}</button></div></div>
+    <div class="wizard-note" style="margin-top:14px">${owner ? "New owners will receive group-management access immediately. The group creator is seeded as the first owner." : "New members receive group mail immediately. Use the group drawer after creation for bulk changes."}</div>
+  </div>`;
+}
+
+function groupWizardSettingsStep() {
+  const data = state.groupWizard.data;
+  return `<div class="wizard-panel"><h3>Edit settings</h3><p>These defaults control who can send to the group and how group mail is delivered.</p>
+    <div class="field-row"><label class="field"><span>Privacy</span><select class="input" id="groupWizardPrivacy"><option value="private" ${data.privacy === "private" ? "selected" : ""}>Private — only members can see the group</option><option value="public" ${data.privacy === "public" ? "selected" : ""}>Public — everyone in the organization can find it</option></select></label><label class="field"><span>Join / leave policy</span><select class="input" id="groupWizardJoinPolicy"><option value="closed" ${data.joinLeavePolicy === "closed" ? "selected" : ""}>Closed — owners manage membership</option><option value="open" ${data.joinLeavePolicy === "open" ? "selected" : ""}>Open — anyone can join</option><option value="approval" ${data.joinLeavePolicy === "approval" ? "selected" : ""}>Approval required</option></select></label></div>
+    <div class="setting-row"><div class="setting-copy"><b>Allow external senders</b><small>Let people outside the organization send mail to this group address.</small></div><div class="setting-control"><button class="switch" type="button" id="groupWizardExternal" aria-checked="${data.allowExternalSenders ? "true" : "false"}" aria-label="Allow external senders"></button></div></div>
+    <div class="setting-row"><div class="setting-copy"><b>Send copies to members</b><small>Deliver a copy to each member's inbox in addition to the group address.</small></div><div class="setting-control"><button class="switch" type="button" id="groupWizardCopies" aria-checked="${data.sendCopiesToMembers ? "true" : "false"}" aria-label="Send copies to members"></button></div></div>
+    <div class="setting-row"><div class="setting-copy"><b>Moderate messages</b><small>Hold messages for a moderator instead of delivering them immediately.</small></div><div class="setting-control"><button class="switch" type="button" id="groupWizardModerated" aria-checked="${data.moderated ? "true" : "false"}" aria-label="Moderate messages"></button></div></div>
+    ${data.moderated ? `<label class="field"><span>Moderator</span><input class="input" id="groupWizardModerator" type="email" value="${esc(data.moderatorEmail)}" placeholder="moderator@company.com"><small class="muted">Defaults to you if left blank.</small></label>` : ""}
+    <div class="setting-row"><div class="setting-copy"><b>Hide from global address list</b><small>Keep the group address out of the organization directory while delivery continues to work.</small></div><div class="setting-control"><button class="switch" type="button" id="groupWizardHidden" aria-checked="${data.hiddenFromGal ? "true" : "false"}" aria-label="Hide from global address list"></button></div></div>
+  </div>`;
+}
+
+function groupWizardReviewStep() {
+  const data = state.groupWizard.data;
+  const email = `${data.emailLocal || "group"}@${data.emailDomain}`;
+  const section = (title, step, rows) => `<div class="wizard-review-section"><div class="wizard-review-head"><b>${title}</b><button type="button" data-wizard-edit="${step}">Edit</button></div><dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${esc(value || "—")}</dd>`).join("")}</dl></div>`;
+  return `<div class="wizard-panel"><h3>Review and finish</h3><p>Make sure everything looks right. Use Edit to return to any section before creating the group.</p><div class="wizard-review">
+    ${section("Group type", 0, [["Type", data.type === "security" ? "Mail-enabled security" : data.type === "shared" ? "Shared mailbox" : "Distribution"]])}
+    ${section("Basics", 1, [["Name", data.name], ["Email", email], ["Description", data.description], ["Aliases", data.aliases.join(", ")]])}
+    ${section("Owners", 2, [["Owners", data.owners.join(", ")]])}
+    ${section("Members", 3, [["Members", data.members.length ? data.members.join(", ") : "None yet"]])}
+    ${section("Settings", 4, [["Privacy", data.privacy === "public" ? "Public" : "Private"], ["Join policy", data.joinLeavePolicy], ["External senders", data.allowExternalSenders ? "Allowed" : "Blocked"], ["Copies to members", data.sendCopiesToMembers ? "Enabled" : "Disabled"], ["Moderation", data.moderated ? `Moderator: ${data.moderatorEmail || state.admin?.email || "creator"}` : "Off"], ["Directory", data.hiddenFromGal ? "Hidden from GAL" : "Visible"]])}
+  </div></div>`;
+}
+
+function renderGroupWizard() {
+  const wizard = state.groupWizard;
+  const body = $("#groupWizardBody");
+  const foot = $("#groupWizardFoot");
+  if (!wizard || !body || !foot) return;
+  const steps = groupWizardSteps();
+  body.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${steps.map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${wizard.step === 0 ? groupWizardTypeStep() : wizard.step === 1 ? groupWizardBasicsStep() : wizard.step === 2 ? groupWizardPeopleStep("owners") : wizard.step === 3 ? groupWizardPeopleStep("members") : wizard.step === 4 ? groupWizardSettingsStep() : groupWizardReviewStep()}${wizard.error ? `<div class="wizard-error">${esc(wizard.error)}</div>` : ""}</div></div>`;
+  foot.innerHTML = `<button class="btn secondary" type="button" data-wizard-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-wizard-next>${wizard.step === steps.length - 1 ? "Create group" : "Next"}</button>`;
+  $("[data-modal-close]", foot)?.addEventListener("click", closeModal);
+  $$('input[name="groupType"]').forEach((radio) => radio.addEventListener("change", () => {
+    state.groupWizard.data.type = radio.value;
+    renderGroupWizard();
+  }));
+  ["groupWizardExternal", "groupWizardCopies", "groupWizardModerated", "groupWizardHidden"].forEach((id) => {
+    $(`#${id}`)?.addEventListener("click", (event) => {
+      const button = event.currentTarget;
+      button.setAttribute("aria-checked", button.getAttribute("aria-checked") === "true" ? "false" : "true");
+      if (id === "groupWizardModerated") { captureGroupWizardStep(); renderGroupWizard(); }
+    });
+  });
+  bindGroupWizardChips();
+  $$("[data-wizard-edit]").forEach((button) => button.addEventListener("click", () => {
+    state.groupWizard.step = Number(button.dataset.wizardEdit) || 0;
+    state.groupWizard.error = "";
+    renderGroupWizard();
+  }));
+  $("[data-wizard-back]")?.addEventListener("click", () => {
+    if (!state.groupWizard) return;
+    captureGroupWizardStep();
+    if (state.groupWizard.step > 0) state.groupWizard.step -= 1;
+    state.groupWizard.error = "";
+    renderGroupWizard();
+  });
+  $("[data-wizard-next]")?.addEventListener("click", async () => {
+    captureGroupWizardStep();
+    const error = groupWizardValidateStep();
+    if (error) { state.groupWizard.error = error; renderGroupWizard(); return; }
+    state.groupWizard.error = "";
+    if (state.groupWizard.step < steps.length - 1) {
+      state.groupWizard.step += 1;
+      renderGroupWizard();
+      return;
+    }
+    await submitNewGroupWizard();
+  });
+  const focus = $(".wizard-panel input, .wizard-panel select, .wizard-panel textarea");
+  if (focus) setTimeout(() => focus.focus(), 30);
+}
+
+async function submitNewGroupWizard() {
+  const data = state.groupWizard.data;
+  const button = $("[data-wizard-next]");
+  if (button) { button.disabled = true; button.textContent = "Creating…"; }
+  try {
+    const payload = await api("groups", {
+      method: "POST",
+      body: {
+        name: data.name,
+        email: `${data.emailLocal}@${data.emailDomain}`,
+        description: data.description,
+        type: data.type,
+        privacy: data.privacy,
+        allowExternalSenders: data.allowExternalSenders,
+        sendCopiesToMembers: data.sendCopiesToMembers,
+        moderated: data.moderated,
+        moderatorEmail: data.moderatorEmail,
+        hiddenFromGal: data.hiddenFromGal,
+        joinLeavePolicy: data.joinLeavePolicy,
+        aliases: data.aliases,
+        ownerEmails: data.owners,
+        memberEmails: data.members
+      }
+    });
+    closeModal();
+    toast("Group created");
+    await renderGroups();
+    if (payload?.group?.id) await openGroupDrawer(payload.group.id);
+  } catch (error) {
+    if (button) { button.disabled = false; button.textContent = "Create group"; }
+    state.groupWizard.error = error.message || "Could not create the group.";
+    renderGroupWizard();
+  }
 }
 
 function scimRoleLabel(role) {
@@ -1171,7 +1484,33 @@ async function openGroupDrawer(id) {
     const mappedNotice = mapped && !roleManager
       ? `<div class="group-role-notice" data-scim-mapped-notice>${icon("lock")}<span>This group is mapped to the ${esc(scimRoleLabel(scimRole))} role. Membership, deletion and type/status changes require group management and role management permissions (<code>groups.manage</code> and <code>roles.manage</code>).</span></div>`
       : "";
-    $("#drawerRoot").innerHTML = `<div class="drawer-backdrop" data-drawer-close></div><aside class="drawer" role="dialog" aria-modal="true"><div class="drawer-head"><div style="flex:1"><div class="avatar-block"><span class="avatar" style="background:var(--brand-soft);color:var(--brand)">${icon("group")}</span><div><h2>${esc(group.name)}</h2><p>${esc(group.email)} · ${esc(group.type)} group</p></div></div>${badge(group.status)}</div><button class="icon-button" data-drawer-close aria-label="Close">${icon("x")}</button></div><div class="drawer-body"><div class="detail-list"><div class="detail-row"><span>Description</span><b>${esc(group.description || "—")}</b></div><div class="detail-row"><span>Members</span><b>${members.length}</b></div><div class="detail-row"><span>Created</span><b>${formatDate(group.createdAt)}</b></div></div>${scimRoleMappingSection(group)}${mappedNotice}<div class="mini-section"><h3>Members</h3>${members.length ? members.map((member) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:7px"><span class="avatar" style="width:24px;height:24px;font-size:9px;background:${esc(member.color)}">${esc(member.initials)}</span>${esc(member.name)}<small class="muted">${esc(member.memberRole)}</small></span><b>${canMembers ? `<button class="icon-button" data-remove-member="${esc(member.id)}" aria-label="Remove ${esc(member.name)}">${icon("x")}</button>` : esc(member.email)}</b></div>`).join("") : `<div class="empty-mini">No members yet.</div>`}</div>${canMembers ? `<form id="addGroupMemberForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Add user by email</span><input id="groupMemberSearch" type="email" placeholder="user@company.com" required></label><button class="btn primary" type="submit">${icon("plus")}Add</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">Enter the exact user email in this organization.</p>` : ""}</div><div class="drawer-foot">${can("groups.manage") ? `<button class="btn secondary" data-group-edit="${esc(group.id)}">${icon("sliders")}Edit group</button>` : ""}${canDelete ? `<button class="btn danger" data-group-delete="${esc(group.id)}">${icon("trash")}Delete group</button>` : ""}</div></aside>`;
+    const aliases = group.aliases || [];
+    $("#drawerRoot").innerHTML = `<div class="drawer-backdrop" data-drawer-close></div><aside class="drawer" role="dialog" aria-modal="true">
+      <div class="drawer-head"><div style="flex:1"><div class="avatar-block"><span class="avatar" style="background:var(--brand-soft);color:var(--brand)">${icon("group")}</span><div><h2>${esc(group.name)}</h2><p>${esc(group.email)} · ${esc(group.type)} group</p></div></div>${badge(group.status)}</div><button class="icon-button" data-drawer-close aria-label="Close">${icon("x")}</button></div>
+      <div class="drawer-body">
+        <div class="detail-list">
+          <div class="detail-row"><span>Description</span><b>${esc(group.description || "—")}</b></div>
+          <div class="detail-row"><span>Privacy</span><b>${esc(group.privacy === "public" ? "Public" : "Private")}</b></div>
+          <div class="detail-row"><span>Owners</span><b>${(group.owners || []).length}</b></div>
+          <div class="detail-row"><span>Members</span><b>${members.length}</b></div>
+          <div class="detail-row"><span>Created</span><b>${formatDate(group.createdAt)}</b></div>
+          <div class="detail-row"><span>Aliases</span><b>${aliases.length ? `<span class="group-alias-list">${aliases.map((address) => `<span class="group-alias">${esc(address)}</span>`).join("")}</span>` : "—"}</b></div>
+        </div>
+        <div class="mini-section"><h3>Delivery settings</h3>
+          <div class="detail-list">
+            <div class="detail-row"><span>External senders</span><b>${group.allowExternalSenders ? "Allowed" : "Blocked"}</b></div>
+            <div class="detail-row"><span>Copies to members</span><b>${group.sendCopiesToMembers ? "Enabled" : "Disabled"}</b></div>
+            <div class="detail-row"><span>Moderation</span><b>${group.moderated ? `Moderated by ${esc(group.moderatorEmail || "creator")}` : "Off"}</b></div>
+            <div class="detail-row"><span>Join / leave</span><b>${esc(group.joinLeavePolicy || "closed")}</b></div>
+            <div class="detail-row"><span>Directory visibility</span><b>${group.hiddenFromGal ? "Hidden from GAL" : "Visible"}</b></div>
+          </div>
+        </div>
+        ${scimRoleMappingSection(group)}${mappedNotice}
+        <div class="mini-section"><h3>Members</h3>${members.length ? members.map((member) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:7px"><span class="avatar" style="width:24px;height:24px;font-size:9px;background:${esc(member.color)}">${esc(member.initials)}</span>${esc(member.name)}<small class="muted">${esc(member.memberRole)}</small></span><b>${canMembers ? `<button class="icon-button" data-remove-member="${esc(member.id)}" aria-label="Remove ${esc(member.name)}">${icon("x")}</button>` : esc(member.email)}</b></div>`).join("") : `<div class="empty-mini">No members yet.</div>`}</div>
+        ${canMembers ? `<form id="addGroupMemberForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Add user by email</span><input id="groupMemberSearch" type="email" placeholder="user@company.com" required></label><button class="btn primary" type="submit">${icon("plus")}Add</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">Enter the exact user email in this organization.</p>` : ""}
+      </div>
+      <div class="drawer-foot">${can("groups.manage") ? `<button class="btn secondary" data-group-edit="${esc(group.id)}">${icon("sliders")}Edit group</button>` : ""}${canDelete ? `<button class="btn danger" data-group-delete="${esc(group.id)}">${icon("trash")}Delete group</button>` : ""}</div>
+    </aside>`;
     $$("[data-drawer-close]").forEach((button) => button.addEventListener("click", closeDrawer));
     $("#scimRoleSelect")?.addEventListener("change", async (event) => {
       const select = event.currentTarget;
@@ -1245,7 +1584,20 @@ function editGroupModal(group) {
   openModal({
     title: "Edit group",
     subtitle: group.email,
-    body: `<form id="editGroupForm"><div class="field-row"><label class="field"><span>Group name</span><input data-group-edit-field="name" value="${esc(group.name)}" required></label><label class="field"><span>Email</span><input data-group-edit-field="email" type="email" value="${esc(group.email)}" required></label></div><div class="field-row"><label class="field"><span>Type</span><select data-group-edit-field="type" ${lifecycleLocked ? "disabled" : ""}>${["distribution", "security", "shared"].map((type) => `<option value="${type}" ${group.type === type ? "selected" : ""} ${mapped && type !== "security" ? "disabled" : ""}>${type[0].toUpperCase() + type.slice(1)}</option>`).join("")}</select></label><label class="field"><span>Status</span><select data-group-edit-field="status" ${lifecycleLocked ? "disabled" : ""}>${["active", "archived"].map((status) => `<option value="${status}" ${group.status === status ? "selected" : ""}>${status[0].toUpperCase() + status.slice(1)}</option>`).join("")}</select></label></div><label class="field"><span>Description</span><input data-group-edit-field="description" value="${esc(group.description || "")}"></label>${editNotice}</form>`,
+    wide: true,
+    body: `<form id="editGroupForm">
+      <div class="field-row"><label class="field"><span>Group name</span><input class="input" data-group-edit-field="name" value="${esc(group.name)}" required></label><label class="field"><span>Email</span><input class="input" data-group-edit-field="email" type="email" value="${esc(group.email)}" required></label></div>
+      <div class="field-row"><label class="field"><span>Type</span><select class="input" data-group-edit-field="type" ${lifecycleLocked ? "disabled" : ""}>${["distribution", "security", "shared"].map((type) => `<option value="${type}" ${group.type === type ? "selected" : ""} ${mapped && type !== "security" ? "disabled" : ""}>${type === "security" ? "Mail-enabled security" : type === "shared" ? "Shared mailbox" : "Distribution"}</option>`).join("")}</select></label><label class="field"><span>Status</span><select class="input" data-group-edit-field="status" ${lifecycleLocked ? "disabled" : ""}>${["active", "archived"].map((status) => `<option value="${status}" ${group.status === status ? "selected" : ""}>${status[0].toUpperCase() + status.slice(1)}</option>`).join("")}</select></label></div>
+      <label class="field"><span>Description</span><input class="input" data-group-edit-field="description" value="${esc(group.description || "")}" maxlength="500"></label>
+      <div class="field-row"><label class="field"><span>Privacy</span><select class="input" data-group-edit-field="privacy"><option value="private" ${group.privacy !== "public" ? "selected" : ""}>Private</option><option value="public" ${group.privacy === "public" ? "selected" : ""}>Public</option></select></label><label class="field"><span>Join / leave policy</span><select class="input" data-group-edit-field="joinLeavePolicy"><option value="closed" ${!group.joinLeavePolicy || group.joinLeavePolicy === "closed" ? "selected" : ""}>Closed</option><option value="open" ${group.joinLeavePolicy === "open" ? "selected" : ""}>Open</option><option value="approval" ${group.joinLeavePolicy === "approval" ? "selected" : ""}>Approval required</option></select></label></div>
+      <div class="setting-row"><div class="setting-copy"><b>Allow external senders</b><small>Let people outside the organization send mail to this group.</small></div><div class="setting-control"><input type="checkbox" data-group-edit-bool="allowExternalSenders" ${group.allowExternalSenders ? "checked" : ""}></div></div>
+      <div class="setting-row"><div class="setting-copy"><b>Send copies to members</b><small>Deliver a copy to each member's inbox.</small></div><div class="setting-control"><input type="checkbox" data-group-edit-bool="sendCopiesToMembers" ${group.sendCopiesToMembers ? "checked" : ""}></div></div>
+      <div class="setting-row"><div class="setting-copy"><b>Moderate messages</b><small>Hold messages for a moderator.</small></div><div class="setting-control"><input type="checkbox" data-group-edit-bool="moderated" ${group.moderated ? "checked" : ""}></div></div>
+      <label class="field"><span>Moderator email</span><input class="input" data-group-edit-field="moderatorEmail" type="email" value="${esc(group.moderatorEmail || "")}" placeholder="moderator@company.com"><small class="muted">Only used when moderation is enabled. Defaults to you.</small></label>
+      <div class="setting-row"><div class="setting-copy"><b>Hide from global address list</b><small>Keep the address out of the organization directory.</small></div><div class="setting-control"><input type="checkbox" data-group-edit-bool="hiddenFromGal" ${group.hiddenFromGal ? "checked" : ""}></div></div>
+      <label class="field"><span>Aliases <small class="muted">one per line</small></span><textarea class="input" data-group-edit-aliases rows="3" placeholder="info@company.com">${esc((group.aliases || []).join("\n"))}</textarea></label>
+      ${editNotice}
+    </form>`,
     footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" data-modal-submit="editGroupForm">Save group</button>`
   });
 }
@@ -1253,18 +1605,16 @@ function editGroupModal(group) {
 async function submitGroupForm(formId, groupId) {
   const form = $("#" + formId);
   const body = {};
-  $$(groupId ? "[data-group-edit-field]" : "[data-group-field]", form).forEach((input) => { body[input.dataset.groupEditField || input.dataset.groupField] = input.value.trim(); });
-  if (groupId) {
-    await api("groups/" + encodeURIComponent(groupId), { method: "PATCH", body });
-    toast("Group updated");
-    closeModal();
-    await openGroupDrawer(groupId);
-  } else {
-    await api("groups", { method: "POST", body });
-    toast("Group created");
-    closeModal();
-    renderGroups();
-  }
+  $$("[data-group-edit-field]", form).forEach((input) => {
+    if (!input.disabled) body[input.dataset.groupEditField] = input.value.trim();
+  });
+  $$("[data-group-edit-bool]", form).forEach((input) => { body[input.dataset.groupEditBool] = input.checked; });
+  const aliases = $("[data-group-edit-aliases]", form);
+  if (aliases) body.aliases = aliases.value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
+  await api("groups/" + encodeURIComponent(groupId), { method: "PATCH", body });
+  toast("Group updated");
+  closeModal();
+  await openGroupDrawer(groupId);
 }
 
 /* ------------------------------------------------------------
@@ -3551,7 +3901,7 @@ document.addEventListener("click", async (event) => {
       return;
     }
     if (action === "back-users") { location.hash = "#/users"; return; }
-    if (action === "new-group") return openNewGroupModal();
+    if (action === "new-group") return openNewGroupWizard();
     if (action === "new-team-inbox") return openNewTeamInboxModal();
     if (action === "new-org-unit") return orgUnitModal();
     if (action === "new-domain") return openNewDomainModal();
@@ -3589,7 +3939,6 @@ document.addEventListener("click", async (event) => {
     try {
       if (formId === "newUserForm") await submitUserForm(formId);
       else if (formId === "editUserForm") await submitUserForm(formId, state.drawerUser?.id);
-      else if (formId === "newGroupForm") await submitGroupForm(formId);
       else if (formId === "editGroupForm") await submitGroupForm(formId, state.group?.id);
       else if (formId === "newTeamInboxForm") await submitTeamInboxForm(formId);
       else if (formId === "editTeamInboxForm") await submitTeamInboxForm(formId, state.editingTeamInbox?.id);

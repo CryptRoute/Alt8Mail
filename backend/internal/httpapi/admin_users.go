@@ -1380,6 +1380,7 @@ func (s *Server) adminAddressInUse(ctx context.Context, email string) bool {
 		SELECT EXISTS(SELECT 1 FROM users WHERE lower(email::text) = lower($1))
 		    OR EXISTS(SELECT 1 FROM user_aliases WHERE lower(email::text) = lower($1))
 		    OR EXISTS(SELECT 1 FROM groups WHERE lower(email::text) = lower($1))
+		    OR EXISTS(SELECT 1 FROM group_email_aliases WHERE lower(address::text) = lower($1))
 	`, email).Scan(&exists)
 	return exists
 }
