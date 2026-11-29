@@ -215,7 +215,10 @@ async function openMigrationDetail(id) {
     if (["queued", "running"].includes(batch.status) && can("users.update")) actions.push(`<button class="btn secondary" data-migration-pause>${icon("pause")}Pause</button>`);
     if (batch.status === "paused" && can("users.update")) actions.push(`<button class="btn primary" data-migration-resume>${icon("play")}Resume</button>`);
     if (batch.status === "awaiting_completion" && can("users.update")) actions.push(`<button class="btn primary" data-migration-complete>${icon("check")}Complete batch</button>`);
-    if ((["failed", "cancelled", "awaiting_completion"].includes(batch.status) || (batch.status === "completed" && Number(batch.failed || 0) > 0)) && can("users.update")) actions.push(`<button class="btn secondary" data-migration-retry>${icon("refresh")}Retry failed</button>`);
+    const retryable = batch.status === "cancelled"
+      ? Number(batch.completed || 0) < Number(batch.total || 0) || Number(batch.failed || 0) > 0
+      : ["failed", "awaiting_completion"].includes(batch.status) || (batch.status === "completed" && Number(batch.failed || 0) > 0);
+    if (retryable && can("users.update")) actions.push(`<button class="btn secondary" data-migration-retry>${icon("refresh")}${batch.status === "cancelled" ? "Resume batch" : "Retry failed"}</button>`);
     if (["validating", "awaiting_mapping", "scheduled", "queued", "running", "awaiting_completion"].includes(batch.status) && can("users.update")) actions.push(`<button class="btn danger" data-migration-cancel>${icon("x")}Cancel</button>`);
     actions.push(`<a class="btn secondary" href="./api/migration/batches/export.csv?id=${encodeURIComponent(batch.id)}">${icon("download")}Export CSV</a>`);
     if (["completed", "failed", "cancelled"].includes(batch.status)) actions.push(`<button class="btn secondary" data-migration-report>${icon("list")}Report</button>`);
@@ -243,7 +246,7 @@ async function openMigrationDetail(id) {
     $("[data-migration-pause]")?.addEventListener("click", () => migrationBatchAction(id, "pause", "Migration paused"));
     $("[data-migration-resume]")?.addEventListener("click", () => migrationBatchAction(id, "resume", "Migration resumed"));
     $("[data-migration-complete]")?.addEventListener("click", () => migrationBatchAction(id, "complete", "Migration completed"));
-    $("[data-migration-retry]")?.addEventListener("click", () => migrationBatchAction(id, "retry-failed", "Failed mailboxes queued"));
+    $("[data-migration-retry]")?.addEventListener("click", () => migrationBatchAction(id, "retry-failed", batch.status === "cancelled" ? "Migration resumed" : "Failed mailboxes queued"));
     $("[data-migration-cancel]")?.addEventListener("click", async () => {
       if (!(await confirmDialog("Cancel migration", "Stop after the current mailbox. Existing copied mail stays in place.", "Cancel migration", true))) return;
       await migrationBatchAction(id, "cancel", "Migration cancelled");

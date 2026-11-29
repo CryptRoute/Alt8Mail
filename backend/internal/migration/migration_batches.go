@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const migrationBatchSelect = `
@@ -969,18 +971,29 @@ func (m Module) AdminRetryFailedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	tag, err := tx.Exec(r.Context(), `
-		UPDATE mail_import_items
-		SET status=CASE WHEN status='failed' AND target_email<>'' THEN 'queued' ELSE 'pending' END,
-		    error='', auth_error='', completed_at=NULL, updated_at=now()
-		WHERE job_id=$1 AND status IN ('failed','auth_failed')
-	`, batch.ID)
+	var tag pgconn.CommandTag
+	if batch.Status == "cancelled" {
+		// A cancelled batch is resumable: every mailbox that did not finish is
+		// queued again, while its cursor and destination account are kept.
+		tag, err = tx.Exec(r.Context(), `
+			UPDATE mail_import_items
+			SET status='pending', error='', auth_error='', completed_at=NULL, updated_at=now()
+			WHERE job_id=$1 AND status IN ('failed','auth_failed','skipped','queued','ready','running')
+		`, batch.ID)
+	} else {
+		tag, err = tx.Exec(r.Context(), `
+			UPDATE mail_import_items
+			SET status=CASE WHEN status='failed' AND target_email<>'' THEN 'queued' ELSE 'pending' END,
+			    error='', auth_error='', completed_at=NULL, updated_at=now()
+			WHERE job_id=$1 AND status IN ('failed','auth_failed')
+		`, batch.ID)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "MIGRATION_BATCH", "Could not queue failed mailboxes")
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch has no failed mailboxes")
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch has no unfinished or failed mailboxes")
 		return
 	}
 	var pending int
@@ -1002,7 +1015,11 @@ func (m Module) AdminRetryFailedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.startMailImportJob(batch.ID)
-	m.mailImportEvent(r.Context(), batch.ID, "", "info", "retry", "Failed mailboxes queued for retry", "Retried by "+sess.Name)
+	eventMessage := "Failed mailboxes queued for retry"
+	if batch.Status == "cancelled" {
+		eventMessage = "Cancelled migration resumed"
+	}
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "retry", eventMessage, "Resumed by "+sess.Name)
 	m.host.AuditAdmin(r, "admin.migration_batch_retried", batch.BatchName, "Retried failed mailboxes", map[string]any{
 		"tenantId": sess.TenantID, "batchId": batch.ID,
 	})

@@ -697,6 +697,14 @@ func (m Module) validateMailImportJob(ctx context.Context, job mailImportJobReco
 	status := "awaiting_mapping"
 	if validated == 0 {
 		status = "failed"
+	} else {
+		var scheduleMode string
+		_ = m.host.DB().QueryRow(ctx, `SELECT schedule_mode FROM mail_import_jobs WHERE id=$1`, job.ID).Scan(&scheduleMode)
+		if scheduleMode == "manual" {
+			// Manual batches wait in "scheduled" so the admin can press Start.
+			// "queued" would be picked up by the recovery worker.
+			status = "scheduled"
+		}
 	}
 	_, _ = m.host.DB().Exec(ctx, `
 		UPDATE mail_import_jobs SET status=$2, validated_items=$3, failed_items=$4,
@@ -710,6 +718,9 @@ func (m Module) validateMailImportJob(ctx context.Context, job mailImportJobReco
 	}
 	m.mailImportEvent(ctx, job.ID, "", level, "validation",
 		fmt.Sprintf("Validation finished: %d ready, %d failed", validated, failed), "")
+	if status == "scheduled" {
+		m.mailImportEvent(ctx, job.ID, "", "info", "schedule", "Batch is ready to start manually", "")
+	}
 }
 
 func (m Module) validateSourceLogin(job mailImportJobRecord, email, password string) error {
