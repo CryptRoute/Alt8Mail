@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -23,23 +24,38 @@ var delayPattern = regexp.MustCompile(`\bdelay=([0-9.]+)`)
 var relayPattern = regexp.MustCompile(`\brelay=([^,]+)`)
 var statusPattern = regexp.MustCompile(`\bstatus=([a-z]+)`)
 var dsnPattern = regexp.MustCompile(`\bdsn=([0-9.]+)`)
+var messageIDLogPattern = regexp.MustCompile(`(?i)\bmessage-id=<([^>]*)>`)
+var clientLogPattern = regexp.MustCompile(`\bclient=[^\[]*\[([^\]]+)\]`)
+var connectorLogPattern = regexp.MustCompile(`\bconnector=([^,\s]+)`)
+var ruleIDsLogPattern = regexp.MustCompile(`\brule_ids?=([^\s]+)`)
+var traceIDLogPattern = regexp.MustCompile(`\btrace_id=([^,\s]+)`)
+var authLogPattern = regexp.MustCompile(`\bauth=([^,\s]+)`)
 
 type mailEvent struct {
-	ID        int64
-	EventAt   time.Time
-	Source    string
-	QueueID   string
-	Sender    string
-	Recipient string
-	Domain    string
-	Direction string
-	Status    string
-	SizeBytes int64
-	Delay     int
-	Relay     string
-	Subject   string
-	Detail    string
-	Raw       string
+	ID             int64
+	EventAt        time.Time
+	Source         string
+	QueueID        string
+	MessageID      string
+	TenantID       string
+	ClientIP       string
+	ConnectorID    string
+	RuleIDs        []string
+	TraceID        string
+	RecipientCount int
+	AuthResults    []byte
+	Metadata       []byte
+	Sender         string
+	Recipient      string
+	Domain         string
+	Direction      string
+	Status         string
+	SizeBytes      int64
+	Delay          int
+	Relay          string
+	Subject        string
+	Detail         string
+	Raw            string
 }
 
 type logIngestor struct {
@@ -166,17 +182,17 @@ func extractMatch(pattern *regexp.Regexp, line string) string {
 	return ""
 }
 
-func (s *Server) localDomainSet(ctx context.Context) map[string]bool {
-	domains := map[string]bool{}
-	rows, err := s.db.Query(ctx, `SELECT lower(domain::text) FROM public.mail_domains`)
+func (s *Server) localDomainSet(ctx context.Context) map[string]string {
+	domains := map[string]string{}
+	rows, err := s.db.Query(ctx, `SELECT lower(domain::text), tenant_id::text FROM public.mail_domains`)
 	if err != nil {
 		return domains
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var domain string
-		if rows.Scan(&domain) == nil {
-			domains[domain] = true
+		var domain, tenantID string
+		if rows.Scan(&domain, &tenantID) == nil {
+			domains[domain] = tenantID
 		}
 	}
 	return domains
@@ -247,7 +263,7 @@ func (l *logIngestor) ingestOnce(ctx context.Context) error {
 	return nil
 }
 
-func (l *logIngestor) parseLine(ctx context.Context, line string, domains map[string]bool, now time.Time, source string) (mailEvent, bool) {
+func (l *logIngestor) parseLine(ctx context.Context, line string, domains map[string]string, now time.Time, source string) (mailEvent, bool) {
 	queueMatch := queuePrefixPattern.FindStringSubmatch(line)
 	if len(queueMatch) < 2 {
 		return mailEvent{}, false
@@ -300,9 +316,11 @@ func (l *logIngestor) parseLine(ctx context.Context, line string, domains map[st
 	relay := extractMatch(relayPattern, line)
 	senderDomain := emailDomain(context.Sender)
 	recipientDomain := emailDomain(recipient)
+	senderTenant := domains[senderDomain]
+	recipientTenant := domains[recipientDomain]
 	direction := "unknown"
-	senderLocal := domains[senderDomain]
-	recipientLocal := domains[recipientDomain]
+	senderLocal := senderTenant != ""
+	recipientLocal := recipientTenant != ""
 	switch {
 	case senderLocal && recipientLocal:
 		direction = "internal"
@@ -317,26 +335,86 @@ func (l *logIngestor) parseLine(ctx context.Context, line string, domains map[st
 	if dsn := extractMatch(dsnPattern, line); strings.HasPrefix(dsn, "5.") && status == "sent" {
 		status = "bounced"
 	}
+	tenantID := ""
+	switch direction {
+	case "inbound":
+		tenantID = firstNonEmpty(recipientTenant, senderTenant)
+	case "outbound":
+		tenantID = firstNonEmpty(senderTenant, recipientTenant)
+	default:
+		tenantID = firstNonEmpty(recipientTenant, senderTenant)
+	}
+	messageID := extractMatch(messageIDLogPattern, line)
+	clientIP := extractMatch(clientLogPattern, line)
+	if net.ParseIP(clientIP) == nil {
+		clientIP = ""
+	}
+	connectorID := extractMatch(connectorLogPattern, line)
+	ruleIDs := []string{}
+	for _, rawRule := range strings.Split(extractMatch(ruleIDsLogPattern, line), ",") {
+		if rawRule = strings.TrimSpace(rawRule); rawRule != "" {
+			ruleIDs = append(ruleIDs, rawRule)
+		}
+	}
+	traceID := extractMatch(traceIDLogPattern, line)
+	if traceID == "" {
+		traceID = firstNonEmpty(messageID, queueID)
+	}
+	recipientCount := strings.Count(line, "to=<")
+	if recipientCount < 1 {
+		recipientCount = 1
+	}
+	authResults := map[string]any{}
+	if auth := extractMatch(authLogPattern, line); auth != "" {
+		authResults["raw"] = auth
+	}
+	authJSON, _ := json.Marshal(authResults)
+	metadataJSON, _ := json.Marshal(map[string]any{
+		"senderTenantId": senderTenant, "recipientTenantId": recipientTenant,
+	})
 	detail := ""
 	if strings.Contains(line, "status=") || strings.Contains(line, "reject:") {
 		detail = truncateText(line, 2000)
 	}
 	return mailEvent{
-		EventAt: eventAt, Source: source, QueueID: queueID, Sender: context.Sender,
-		Recipient: recipient, Domain: recipientDomain, Direction: direction, Status: status,
-		SizeBytes: context.Size, Delay: delay, Relay: relay, Detail: detail, Raw: truncateText(line, 8000),
+		EventAt: eventAt, Source: source, QueueID: queueID, MessageID: messageID,
+		TenantID: tenantID, ClientIP: clientIP, ConnectorID: connectorID, RuleIDs: ruleIDs,
+		TraceID: traceID, RecipientCount: recipientCount, AuthResults: authJSON, Metadata: metadataJSON,
+		Sender: context.Sender, Recipient: recipient, Domain: recipientDomain, Direction: direction,
+		Status: status, SizeBytes: context.Size, Delay: delay, Relay: relay,
+		Detail: detail, Raw: truncateText(line, 8000),
 	}, true
 }
 
 func (l *logIngestor) insert(ctx context.Context, event mailEvent) {
 	var id int64
+	var tenantID any
+	if strings.TrimSpace(event.TenantID) != "" {
+		tenantID = event.TenantID
+	}
+	var clientIP any
+	if strings.TrimSpace(event.ClientIP) != "" {
+		clientIP = event.ClientIP
+	}
+	authResults := string(event.AuthResults)
+	if strings.TrimSpace(authResults) == "" {
+		authResults = "{}"
+	}
+	metadata := string(event.Metadata)
+	if strings.TrimSpace(metadata) == "" {
+		metadata = "{}"
+	}
 	err := l.server.db.QueryRow(ctx, `
 		INSERT INTO control.mail_events (event_at, source, queue_id, sender, recipient, domain,
-		  direction, status, size_bytes, delay_seconds, relay, subject, detail, raw)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id
+		  direction, status, size_bytes, delay_seconds, relay, subject, detail, raw,
+		  tenant_id, message_id, client_ip, connector_id, rule_ids, trace_id, recipient_count,
+		  auth_results, metadata)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
+		        $15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23::jsonb) RETURNING id
 	`, event.EventAt, event.Source, event.QueueID, event.Sender, event.Recipient, event.Domain,
 		event.Direction, event.Status, event.SizeBytes, event.Delay, event.Relay, event.Subject,
-		event.Detail, event.Raw).Scan(&id)
+		event.Detail, event.Raw, tenantID, event.MessageID, clientIP, event.ConnectorID,
+		event.RuleIDs, event.TraceID, event.RecipientCount, authResults, metadata).Scan(&id)
 	if err != nil {
 		return
 	}
@@ -485,7 +563,18 @@ func (s *Server) handleLogPrune(w http.ResponseWriter, r *http.Request, sess *se
 
 func (s *Server) pruneEvents(ctx context.Context) {
 	days := s.logRetentionDays(ctx)
-	_, _ = s.db.Exec(ctx, `DELETE FROM control.mail_events WHERE event_at < now() - ($1::int || ' days')::interval`, days)
+	_, _ = s.db.Exec(ctx, `DELETE FROM control.mail_events WHERE tenant_id IS NULL AND event_at < now() - ($1::int || ' days')::interval`, days)
+	_, _ = s.db.Exec(ctx, `
+		DELETE FROM control.mail_events e
+		USING public.tenants t
+		WHERE e.tenant_id=t.id
+		  AND e.event_at < now() - (
+		    CASE
+		      WHEN COALESCE(t.settings#>>'{mail,traceRetentionDays}', '') ~ '^[0-9]+$'
+		      THEN (t.settings#>>'{mail,traceRetentionDays}')::int
+		      ELSE 10
+		    END || ' days')::interval
+	`)
 }
 
 func (l *logIngestor) ingestJournaldOnce(ctx context.Context) error {

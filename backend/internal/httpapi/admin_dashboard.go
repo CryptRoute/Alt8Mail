@@ -363,9 +363,9 @@ func seedAdminRoles(ctx context.Context, tx pgx.Tx, tenantID string) error {
 		permissions       []string
 	}{
 		{"User administrator", "Create and manage users, groups and directory details.", []string{"users.read", "users.create", "users.update", "users.delete", "users.reset_password", "users.security", "users.aliases", "groups.read", "groups.manage", "resources.read", "resources.manage", "orgunits.read", "audit.read"}},
-		{"Security administrator", "Manage authentication policy, user security and sessions.", []string{"users.read", "users.security", "users.reset_password", "sessions.manage", "policies.read", "policies.manage", "roles.read", "audit.read"}},
+		{"Security administrator", "Manage authentication policy, user security and sessions.", []string{"users.read", "users.security", "users.reset_password", "sessions.manage", "policies.read", "policies.manage", "roles.read", "audit.read", "mailflow.read", "mailflow.trace", "mailflow.manage"}},
 		{"Helpdesk", "Reset passwords and unlock accounts without policy changes.", []string{"users.read", "users.reset_password", "users.security", "sessions.manage", "audit.read"}},
-		{"Auditor", "Read-only access to users, policy, domains and audit.", []string{"tenant.read", "users.read", "groups.read", "resources.read", "orgunits.read", "roles.read", "policies.read", "domains.read", "audit.read"}},
+		{"Auditor", "Read-only access to users, policy, domains and audit.", []string{"tenant.read", "users.read", "groups.read", "resources.read", "mailflow.read", "orgunits.read", "roles.read", "policies.read", "domains.read", "audit.read"}},
 	}
 	for _, role := range roles {
 		if _, err := tx.Exec(ctx, `

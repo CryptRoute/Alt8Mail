@@ -33,6 +33,9 @@ var adminPermissionCatalog = []permissionDescriptor{
 	{"groups.manage", "Manage groups", "Directory", "Create groups, change membership and archives.", "medium"},
 	{"resources.read", "View resources", "Workspace", "Read rooms, equipment, booking policy and utilization.", "low"},
 	{"resources.manage", "Manage resources", "Workspace", "Create, edit and archive rooms and equipment, and set their booking policy.", "medium"},
+	{"mailflow.read", "View mail flow", "Mail flow", "Read message trace list/detail and saved trace queries.", "low"},
+	{"mailflow.trace", "Run message traces and exports", "Mail flow", "Run message traces and download CSV/JSON results.", "medium"},
+	{"mailflow.manage", "Manage mail flow", "Mail flow", "Manage shared trace queries, retention and later transport rules/connectors.", "critical"},
 	{"orgunits.read", "View org units", "Directory", "View the organization unit tree.", "low"},
 	{"orgunits.manage", "Manage org units", "Directory", "Create, move and delete organizational units.", "medium"},
 	{"roles.read", "View admin roles", "Access control", "Read roles and their permission matrices.", "low"},
@@ -67,7 +70,8 @@ var adminPermissionCatalog = []permissionDescriptor{
 var tenantAdminPermissionKeys = []string{
 	"tenant.read", "tenant.manage",
 	"users.read", "users.create", "users.update", "users.delete", "users.reset_password", "users.security", "users.aliases",
-	"groups.read", "groups.manage", "resources.read", "resources.manage", "orgunits.read", "orgunits.manage",
+	"groups.read", "groups.manage", "resources.read", "resources.manage",
+	"mailflow.read", "mailflow.trace", "mailflow.manage", "orgunits.read", "orgunits.manage",
 	"roles.read", "roles.manage", "policies.read", "policies.manage",
 	"domains.read", "domains.manage", "audit.read", "sessions.manage",
 	"legal.read", "legal.manage", "legal.review",
@@ -170,6 +174,7 @@ type adminMailPolicy struct {
 	AllowedExternalRecipients []string       `json:"allowedExternalRecipients"`
 	SpamSensitivity           string         `json:"spamSensitivity"`
 	RetentionDays             int            `json:"retentionDays"`
+	TraceRetentionDays        int            `json:"traceRetentionDays"`
 	Quarantine                bool           `json:"quarantine"`
 	ExternalTag               bool           `json:"externalTag"`
 	UndoSendSeconds           int            `json:"undoSendSeconds"`
@@ -304,7 +309,7 @@ func defaultTenantPolicy() adminTenantPolicy {
 			AllowedExternalRecipients: []string{}, SpamSensitivity: "medium",
 			// Users release their own Junk by default. Organizations that need
 			// review can turn on "Restrict Junk release to administrators".
-			RetentionDays: 0, Quarantine: false, ExternalTag: true,
+			RetentionDays: 0, TraceRetentionDays: 10, Quarantine: false, ExternalTag: true,
 			UndoSendSeconds: 8, RecipientWindowStartHour: 9, RecipientWindowEndHour: 17,
 			PaymentLinksEnabled: false, PaymentLinkDomains: []string{"buy.stripe.com", "checkout.stripe.com", "paypal.me"},
 			CampaignTrackingEnabled: false, PreventForward: false, WatermarkExternal: false,
@@ -501,6 +506,9 @@ func validateTenantPolicy(policy adminTenantPolicy) (adminTenantPolicy, []string
 	}
 	if policy.Mail.RetentionDays < 0 || policy.Mail.RetentionDays > 3650 {
 		errors = append(errors, "Retention must be between 0 and 3650 days")
+	}
+	if policy.Mail.TraceRetentionDays < 1 || policy.Mail.TraceRetentionDays > 90 {
+		errors = append(errors, "Message trace retention must be between 1 and 90 days")
 	}
 	policy.Mail.DualDeliveryAddress = strings.ToLower(strings.TrimSpace(policy.Mail.DualDeliveryAddress))
 	if policy.Mail.DualDeliveryEnabled {
