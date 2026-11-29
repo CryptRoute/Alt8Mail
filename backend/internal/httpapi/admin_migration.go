@@ -21,6 +21,22 @@ func (s *Server) registerMigrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /mail-import/jobs/{id}/mapping", s.adminRequirePermission("users.update", module.AdminMap))
 	mux.HandleFunc("POST /mail-import/jobs/{id}/cancel", s.adminRequirePermission("users.update", module.AdminCancel))
 	mux.HandleFunc("GET /mail-import/jobs/{id}/fidelity", s.adminRequirePermission("users.read", module.AdminFidelity))
+
+	mux.HandleFunc("GET /migration/endpoints", s.adminRequirePermission("users.read", module.AdminListEndpoints))
+	mux.HandleFunc("POST /migration/endpoints", s.adminRequirePermission("users.create", module.AdminCreateEndpoint))
+	mux.HandleFunc("GET /migration/endpoints/{id}", s.adminRequirePermission("users.read", module.AdminGetEndpoint))
+	mux.HandleFunc("PATCH /migration/endpoints/{id}", s.adminRequirePermission("users.update", module.AdminUpdateEndpoint))
+	mux.HandleFunc("DELETE /migration/endpoints/{id}", s.adminRequirePermission("users.update", module.AdminDeleteEndpoint))
+	mux.HandleFunc("POST /migration/endpoints/{id}/test", s.adminRequirePermission("users.update", module.AdminTestEndpoint))
+
+	mux.HandleFunc("GET /migration/batches", s.adminRequirePermission("users.read", module.AdminListBatches))
+	mux.HandleFunc("POST /migration/batches", s.adminRequirePermission("users.create", module.AdminCreateBatch))
+	mux.HandleFunc("GET /migration/batches/{id}", s.adminRequirePermission("users.read", module.AdminGetBatch))
+	mux.HandleFunc("PATCH /migration/batches/{id}", s.adminRequirePermission("users.update", module.AdminUpdateBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/start", s.adminRequirePermission("users.update", module.AdminStartBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/cancel", s.adminRequirePermission("users.update", module.AdminCancelBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/retry-failed", s.adminRequirePermission("users.update", module.AdminRetryFailedBatch))
+	mux.HandleFunc("GET /migration/batches/{id}/report", s.adminRequirePermission("users.read", module.AdminBatchReport))
 }
 
 // startMigrationWorker resumes interrupted jobs in the core server process.
