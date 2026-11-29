@@ -59,6 +59,9 @@ type Server struct {
 	sieveSyncAgain       map[string]bool
 	importMu             sync.Mutex
 	activeImports        map[string]bool
+	reportStateMu        sync.Mutex
+	reportWorkersStarted bool
+	reportWake           chan struct{}
 	webAuthn             *webauthn.WebAuthn
 	realtime             *realtimeHub
 	avatarMu             sync.Mutex

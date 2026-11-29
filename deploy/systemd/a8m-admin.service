@@ -26,7 +26,7 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-ReadWritePaths=/opt/a8m/uploads
+ReadWritePaths=/opt/a8m/uploads /var/lib/a8m/reports
 CapabilityBoundingSet=
 AmbientCapabilities=
 

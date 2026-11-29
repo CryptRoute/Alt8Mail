@@ -22,6 +22,8 @@ type Config struct {
 	LocalDomainsMap       string
 	PublicDir             string
 	UploadDir             string
+	ReportDir             string
+	ReportRetentionDays   int
 	DatabaseURL           string
 	DBMaxConns            int32
 	MemoryLimitMB         int
@@ -174,6 +176,8 @@ func Load() (Config, error) {
 		LocalDomainsMap:             env("ALT8MAIL_LOCAL_DOMAINS_MAP", "/var/lib/rspamd/local_domains.map"),
 		PublicDir:                   env("ALT8MAIL_PUBLIC_DIR", "./public"),
 		UploadDir:                   env("ALT8MAIL_UPLOAD_DIR", "./data/uploads"),
+		ReportDir:                   env("ALT8MAIL_REPORT_DIR", "/var/lib/a8m/reports"),
+		ReportRetentionDays:         envInt("ALT8MAIL_REPORT_RETENTION_DAYS", 30),
 		RedisAddr:                   env("ALT8MAIL_REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword:               os.Getenv("ALT8MAIL_REDIS_PASSWORD"),
 		SessionSecret:               os.Getenv("ALT8MAIL_SESSION_SECRET"),

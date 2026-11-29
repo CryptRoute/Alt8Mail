@@ -427,6 +427,19 @@ else
   log "ensured mail storage root $storage_root (vmail group unavailable)"
 fi
 
+# Report artifacts are written by the system/admin services. Existing installs
+# predate this directory, and the hardened units require it to exist before
+# systemd can set up ReadWritePaths.
+if id a8m >/dev/null 2>&1; then
+  install -d -m 0750 -o root -g a8m /var/lib/a8m
+  install -d -m 0700 -o a8m -g a8m /var/lib/a8m/reports
+  log "ensured mail report directory /var/lib/a8m/reports"
+else
+  install -d -m 0750 /var/lib/a8m
+  install -d -m 0750 /var/lib/a8m/reports
+  log "ensured mail report directory /var/lib/a8m/reports (a8m user unavailable)"
+fi
+
 # Install updated unit files before restarting. Custom site configuration is
 # intentionally not overwritten by an application update.
 for unit in "$TARGET_RELEASE"/deploy/systemd/*.service "$TARGET_RELEASE"/deploy/systemd/*.timer; do

@@ -947,6 +947,7 @@ func (s *Server) StartWorkers(ctx context.Context) {
 	go s.licenseUsageWorker(ctx)
 	s.startMigrationWorker(ctx)
 	go s.startResourceApprovalMailWorker(ctx)
+	s.StartAdminWorkers(ctx)
 	s.startEnterpriseWorkers(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Second)

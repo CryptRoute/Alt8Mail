@@ -944,3 +944,56 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
   .trace-results-head { align-items: flex-start; flex-direction: column; }
   .trace-subject { max-width: 160px; }
 }
+
+/* Mail reports */
+.report-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: -6px 0 16px; }
+.report-summary-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10.5px; box-shadow: var(--shadow-sm); }
+.report-summary-chip b { color: var(--ink); font-weight: 700; }
+.report-summary-chip .icon { width: 13px; height: 13px; color: var(--brand); }
+.report-summary-chip.is-live { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); background: var(--brand-soft); color: var(--brand); }
+.report-summary-note { color: var(--muted); font-size: 10.5px; margin-left: 2px; }
+.report-tabs { margin-bottom: 15px; }
+.report-tabs span { display: inline-block; margin-left: 3px; padding: 0 5px; border-radius: 999px; background: var(--surface-3); color: var(--muted); font-size: 9.5px; line-height: 16px; }
+.report-toolbar { align-items: center; }
+.report-toolbar .search-box { min-width: min(330px, 100%); }
+.report-toolbar .spacer { flex: 1; }
+.report-categories { display: flex; flex-wrap: wrap; gap: 3px; }
+.report-category { border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); padding: 5px 8px; font-size: 10.5px; font-weight: 600; }
+.report-category:hover { background: var(--surface-2); color: var(--ink-2); }
+.report-category.active { background: var(--brand-soft); color: var(--brand); border-color: color-mix(in srgb, var(--brand) 20%, transparent); }
+.report-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(275px, 1fr)); gap: 12px; }
+.report-card { display: flex; flex-direction: column; min-width: 0; padding: 15px 16px 13px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
+.report-card[hidden] { display: none !important; }
+.report-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
+.report-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--brand-soft); color: var(--brand); }
+.report-icon .icon { width: 18px; height: 18px; }
+.report-card h3 { margin: 0 0 5px; font-size: 13px; letter-spacing: -.015em; }
+.report-card p { flex: 1; margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.report-card-meta { color: var(--muted); font-size: 10px; margin-bottom: 11px; }
+.report-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.report-card-foot > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+.report-empty { margin-top: 12px; }
+.report-row-actions { white-space: nowrap; text-align: right; }
+.report-row-actions .btn { display: inline-flex; align-items: center; gap: 4px; }
+.report-row-actions .icon { width: 13px; height: 13px; }
+.report-runs-table td:first-child { min-width: 190px; }
+.report-runs-table td { vertical-align: middle; }
+.report-run-drawer { width: min(610px, 100%); }
+.report-run-description { margin: 0 0 14px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.report-run-note { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 17px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.report-run-note .icon { width: 15px; height: 15px; margin-top: 1px; color: var(--brand); flex: none; }
+.report-filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 13px; }
+.report-filter-grid .field { margin-bottom: 13px; }
+.report-filter-grid .field input, .report-filter-grid .field select { width: 100%; }
+.report-run-footnote { font-size: 10.5px; line-height: 1.55; margin: 2px 0 0; }
+.report-json-title { margin: 18px 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.report-json { margin: 0; padding: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink-2); font: 10.5px/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.report-check { display: inline-flex; align-items: center; gap: 7px; margin: 2px 0 10px; font-size: 11.5px; color: var(--ink-2); }
+.danger-text { color: var(--danger) !important; }
+.danger-text:hover { background: var(--danger-soft) !important; }
+@media (max-width: 720px) {
+  .report-filter-grid { grid-template-columns: 1fr; }
+  .report-toolbar .search-box { min-width: 100%; }
+  .report-summary-note { width: 100%; margin-left: 0; }
+  .report-grid { grid-template-columns: 1fr; }
+}

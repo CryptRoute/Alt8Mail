@@ -30,7 +30,8 @@ phase_system() {
   install -d -m 0755 /etc/ssl/a8m /var/www/certbot /etc/letsencrypt /var/lib/letsencrypt
   install -d -m 0750 -o vmail -g vmail /var/vmail
   install -d -m 0750 -o root -g vmail /srv/a8m-storage
-  install -d -m 0750 /var/lib/a8m
+  install -d -m 0750 -o root -g "$A8M_SERVICE_USER" /var/lib/a8m
+  install -d -m 0700 -o "$A8M_SERVICE_USER" -g "$A8M_SERVICE_USER" /var/lib/a8m/reports
   install -d -m 0750 -o root -g "$A8M_SERVICE_USER" /var/lib/a8m-office
   install -d -m 0750 "$A8M_CONFIG_ROOT/office"
   # Control tails this file. rsyslog creates it on the first mail event, which

@@ -47,6 +47,9 @@ func main() {
 	}
 
 	api := httpapi.New(httpapi.Options{Config: cfg, Store: st, Logger: logger, Version: version})
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	api.StartAdminWorkers(workerCtx)
 	server := &http.Server{
 		Addr:              cfg.AdminListen,
 		Handler:           api.AdminHandler(),
