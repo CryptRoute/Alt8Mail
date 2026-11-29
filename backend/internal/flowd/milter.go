@@ -51,6 +51,7 @@ type Session struct {
 	headers       textproto.MIMEHeader
 	body          bytes.Buffer
 	bodyTruncated bool
+	subject       string
 	clientIP      string
 }
 
@@ -60,6 +61,7 @@ func (s *Session) resetMessage() {
 	s.headers = nil
 	s.body.Reset()
 	s.bodyTruncated = false
+	s.subject = ""
 }
 
 func (s *Session) Connect(host string, family string, port uint16, addr net.IP, m *milter.Modifier) (milter.Response, error) {
@@ -94,6 +96,7 @@ func (s *Session) Header(name string, value string, m *milter.Modifier) (milter.
 
 func (s *Session) Headers(h textproto.MIMEHeader, m *milter.Modifier) (milter.Response, error) {
 	s.headers = cloneHeaders(h)
+	s.subject = s.headers.Get("Subject")
 	return milter.RespContinue, nil
 }
 
@@ -123,6 +126,9 @@ func (s *Session) Body(m *milter.Modifier) (milter.Response, error) {
 	headers := s.headers
 	if headers == nil {
 		headers = cloneHeaders(m.Headers)
+	}
+	if s.subject == "" {
+		s.subject = headers.Get("Subject")
 	}
 	body := s.body.Bytes()
 	message := mailflow.Message{
@@ -236,18 +242,26 @@ func (s *Session) applyPlan(match *mailflow.Match, m *milter.Modifier) error {
 		if err := m.AddHeader(header.Name, header.Value); err != nil {
 			return fmt.Errorf("add header: %w", err)
 		}
+		if s.headers == nil {
+			s.headers = textproto.MIMEHeader{}
+		}
+		s.headers.Add(header.Name, header.Value)
 	}
 	for _, header := range plan.ReplaceHeaders {
-		if len(m.Headers.Values(header.Name)) > 0 {
+		if len(s.headers.Values(header.Name)) > 0 {
 			if err := m.ChangeHeader(0, header.Name, header.Value); err != nil {
 				return fmt.Errorf("replace header: %w", err)
 			}
 		} else if err := m.AddHeader(header.Name, header.Value); err != nil {
 			return fmt.Errorf("add replacement header: %w", err)
 		}
+		if s.headers == nil {
+			s.headers = textproto.MIMEHeader{}
+		}
+		s.headers.Set(header.Name, header.Value)
 	}
 	if plan.SubjectPrefix != "" {
-		subject := m.Headers.Get("Subject")
+		subject := s.subject
 		if subject != "" {
 			if err := m.ChangeHeader(0, "Subject", plan.SubjectPrefix+subject); err != nil {
 				return fmt.Errorf("prepend subject: %w", err)
@@ -255,6 +269,11 @@ func (s *Session) applyPlan(match *mailflow.Match, m *milter.Modifier) error {
 		} else if err := m.AddHeader("Subject", plan.SubjectPrefix); err != nil {
 			return fmt.Errorf("add subject: %w", err)
 		}
+		s.subject = plan.SubjectPrefix + subject
+		if s.headers == nil {
+			s.headers = textproto.MIMEHeader{}
+		}
+		s.headers.Set("Subject", s.subject)
 	}
 	if plan.Disclaimer != "" {
 		if s.bodyTruncated {
