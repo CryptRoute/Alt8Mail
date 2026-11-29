@@ -15,6 +15,11 @@ community-enabled and tenant-scoped; it is not a license-gated capability.
 Out of scope: Exchange hybrid, cross-tenant mail flow and arbitrary connector
 types. The connector wizard states this in the product UI.
 
+Outbound source-IP selection remains in System Control's **Outbound IPs** and
+sender-route screens. A connector's IP allowlist is an inbound partner control;
+the API rejects IP allowlists on outbound connectors rather than silently
+ignoring them.
+
 ## Data model
 
 Migration `0123_mail_connectors.sql` creates:
