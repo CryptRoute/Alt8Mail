@@ -141,6 +141,7 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /users/import", s.adminRequirePermission("users.create", s.adminStartUserImport))
 	mux.HandleFunc("GET /users/import/jobs", s.adminRequirePermission("users.read", s.adminUserImportJobs))
 	mux.HandleFunc("GET /users/import/jobs/{id}", s.adminRequirePermission("users.read", s.adminUserImportJob))
+	s.registerMigrationRoutes(mux)
 	mux.HandleFunc("POST /users", s.adminRequirePermission("users.create", s.adminCreateUser))
 	mux.HandleFunc("GET /users/{id}", s.adminRequirePermission("users.read", s.adminGetUser))
 	mux.HandleFunc("PATCH /users/{id}", s.adminRequirePermission("users.update", s.adminUpdateUser))

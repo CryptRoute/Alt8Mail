@@ -945,6 +945,7 @@ func commitQueued(state map[string]any, item map[string]any) string {
 func (s *Server) StartWorkers(ctx context.Context) {
 	s.syncSeatPolicy(ctx)
 	go s.licenseUsageWorker(ctx)
+	s.startMigrationWorker(ctx)
 	s.startEnterpriseWorkers(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Second)

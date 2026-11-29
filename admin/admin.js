@@ -357,8 +357,8 @@ async function logout() {
    Navigation / route
 ------------------------------------------------------------ */
 const views = new Set(["overview", "users", "user-detail", "import-users", "import-mailboxes", "groups", "team-inboxes", "org-units", "domains", "roles", "provisioning", "policies", "addons", "storage", "ai", "quarantine", "audit", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup", "tenants", "settings"]);
-const paidViews = new Set(["team-inboxes", "import-mailboxes", "provisioning", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup"]);
-const enterpriseViewTitles = { "team-inboxes": "Team inboxes", "import-mailboxes": "Import mailboxes", provisioning: "Provisioning", ai: "AI assistant", compliance: "Compliance", integrations: "Integrations", "enterprise-features": "Enterprise features", analytics: "Usage analytics", crm: "CRM sync", workspace: "Workspace features", mcp: "MCP governance", identity: "Identity & SSO", "support-ops": "Support operations", backup: "Backup & restore" };
+const paidViews = new Set(["team-inboxes", "provisioning", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup"]);
+const enterpriseViewTitles = { "team-inboxes": "Team inboxes", provisioning: "Provisioning", ai: "AI assistant", compliance: "Compliance", integrations: "Integrations", "enterprise-features": "Enterprise features", analytics: "Usage analytics", crm: "CRM sync", workspace: "Workspace features", mcp: "MCP governance", identity: "Identity & SSO", "support-ops": "Support operations", backup: "Backup & restore" };
 
 function route() {
   if (!state.admin) return;
@@ -567,7 +567,7 @@ async function renderOverview() {
           <div class="quick-grid">
             ${can("users.create") ? quick("users", "plus", "Add a user", "Create a mailbox and identity", "new-user") : ""}
             ${can("users.create") ? quick("list", "arrow-up", "Import users", "CSV or Excel account creation", "import-users") : ""}
-            ${can("users.create") && state.enterprise ? quick("mail", "arrow-up", "Import mailboxes", "Bring mail from another provider", "import-mailboxes") : ""}
+            ${can("users.create") ? quick("mail", "arrow-up", "Import mailboxes", "Bring mail from another provider", "import-mailboxes") : ""}
             ${can("groups.manage") ? quick("group", "plus", "Create a group", "Distribution and security groups", "new-group") : ""}
             ${can("domains.manage") ? quick("globe", "plus", "Add a domain", "Start DNS verification", "new-domain") : ""}
             ${can("policies.manage") ? quick("shield", "sliders", "Review policies", "MFA, mail and sharing controls", "go-policies") : ""}
@@ -639,7 +639,7 @@ function renderUsersView() {
   $("#viewRoot").innerHTML = `
     <div class="view-head">
       <div><h1>Users</h1><p>Manage identities, access, quotas and mailbox configuration across ${esc(state.activeTenant.name)}.</p></div>
-      <div class="view-actions">${can("users.create") ? `<button class="btn secondary" data-action="import-users">${icon("list")}Import users</button>${state.enterprise ? `<button class="btn secondary" data-action="import-mailboxes">${icon("refresh")}Import mailboxes</button>` : ""}<button class="btn primary" data-action="new-user">${icon("plus")}Add user</button>` : ""}</div>
+      <div class="view-actions">${can("users.create") ? `<button class="btn secondary" data-action="import-users">${icon("list")}Import users</button><button class="btn secondary" data-action="import-mailboxes">${icon("refresh")}Import mailboxes</button><button class="btn primary" data-action="new-user">${icon("plus")}Add user</button>` : ""}</div>
     </div>
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input id="userSearch" type="search" placeholder="Search name, email, title…" value="${esc(state.userFilter.q)}"></div>
@@ -3573,7 +3573,8 @@ function enterpriseFeatureCard(item) {
   const management = ENTERPRISE_MANAGEMENT[item.feature];
   const entitled = enterpriseEntitled(item.feature);
   const href = management ? `#/${management.view}${management.tab ? "/" + management.tab : ""}` : "#/enterprise-features";
-  const directPreview = community && management && !paidViews.has(management.view);
+  const communityManagement = management?.view === "import-mailboxes";
+  const directPreview = community && management && !paidViews.has(management.view) && !communityManagement;
   const manage = management
     ? directPreview
       ? `<button class="btn btn-secondary btn-sm" type="button" data-feature-preview="${esc(item.feature)}">${icon("sliders")}Preview ${esc(management.label)}</button>`
@@ -4228,7 +4229,6 @@ document.addEventListener("click", async (event) => {
     if (action === "new-user") return openNewUserModal();
     if (action === "import-users") { location.hash = "#/users/import"; return; }
     if (action === "import-mailboxes") {
-      if (!state.enterprise) { renderEnterpriseRequired("import-mailboxes"); return; }
       location.hash = "#/mailboxes/import";
       return;
     }
