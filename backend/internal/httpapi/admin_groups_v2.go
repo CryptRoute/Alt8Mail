@@ -158,6 +158,63 @@ func lowerTrim(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
+func (s *Server) groupIDMap(ctx context.Context, tenantID string, emails []string) (map[string]string, []string, error) {
+	emails = normalizeGroupEmails(emails)
+	if len(emails) == 0 {
+		return map[string]string{}, nil, nil
+	}
+	rows, err := s.store.DB.Query(ctx, `
+		SELECT lower(email::text), id::text
+		FROM groups
+		WHERE tenant_id = $1 AND status = 'active' AND lower(email::text) = ANY($2)
+	`, tenantID, emails)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	found := map[string]string{}
+	for rows.Next() {
+		var email, id string
+		if rows.Scan(&email, &id) == nil {
+			found[lowerTrim(email)] = id
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	missing := []string{}
+	for _, email := range emails {
+		if _, ok := found[email]; !ok {
+			missing = append(missing, email)
+		}
+	}
+	return found, missing, nil
+}
+
+func (s *Server) groupNestedDetail(ctx context.Context, tenantID, groupID string) ([]map[string]any, error) {
+	rows, err := s.store.DB.Query(ctx, `
+		SELECT g.id::text, g.name, g.email::text, g.status,
+		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members
+		FROM group_nested_members n
+		JOIN groups g ON g.id = n.child_group_id AND g.tenant_id = n.tenant_id
+		WHERE n.parent_group_id = $1 AND n.tenant_id = $2
+		ORDER BY g.name
+	`, groupID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := []map[string]any{}
+	for rows.Next() {
+		var id, name, email, status string
+		var members int
+		if rows.Scan(&id, &name, &email, &status, &members) == nil {
+			groups = append(groups, map[string]any{"id": id, "name": name, "email": email, "status": status, "members": members})
+		}
+	}
+	return groups, rows.Err()
+}
+
 func (s *Server) groupModeratorID(ctx context.Context, tenantID, email string) (string, error) {
 	email = normalizeEmailValue(email)
 	if email == "" {

@@ -1174,7 +1174,7 @@ function renderGroupRows() {
     <td>${esc(group.type === "security" ? "Mail-enabled security" : group.type === "shared" ? "Shared mailbox" : "Distribution")}</td>
     <td>${esc(group.privacy === "public" ? "Public" : "Private")}</td>
     <td>${Number(group.owners || 0)}</td>
-    <td>${Number(group.members || 0)}</td>
+    <td>${Number(group.members || 0)}${Number(group.nested || 0) ? `<small class="cell-sub">+${Number(group.nested)} nested group${Number(group.nested) === 1 ? "" : "s"}</small>` : ""}</td>
     <td>${badge(group.status)}</td>
     <td>${esc(formatDate(group.createdAt))}</td>
   </tr>`).join("");
@@ -1195,6 +1195,7 @@ function groupWizardDefaults() {
       aliases: [],
       owners: state.admin?.email ? [state.admin.email] : [],
       members: [],
+      nestedGroups: [],
       privacy: "private",
       allowExternalSenders: false,
       sendCopiesToMembers: false,
@@ -1270,6 +1271,8 @@ function groupWizardValidateStep() {
   if (wizard.step === 3) {
     const invalid = wizard.data.members.find((email) => !groupWizardEmail(email));
     if (invalid) return `Remove or correct the invalid member address ${invalid}.`;
+    const invalidNested = (wizard.data.nestedGroups || []).find((email) => !groupWizardEmail(email));
+    if (invalidNested) return `Remove or correct the invalid nested group address ${invalidNested}.`;
   }
   if (wizard.step === 4 && wizard.data.moderated && wizard.data.moderatorEmail && !groupWizardEmail(wizard.data.moderatorEmail)) {
     return "Enter a valid moderator address.";
@@ -1287,7 +1290,7 @@ function bindGroupWizardChips() {
     const input = $(`[data-wizard-chip-input="${kind}"]`);
     const value = String(input?.value || "").trim().toLowerCase();
     if (!value) return;
-    if (!groupWizardEmail(value)) { state.groupWizard.error = `Enter a valid email address for ${kind === "aliases" ? "an alias" : kind === "owners" ? "an owner" : "a member"}.`; renderGroupWizard(); return; }
+    if (!groupWizardEmail(value)) { state.groupWizard.error = `Enter a valid email address for ${kind === "aliases" ? "an alias" : kind === "owners" ? "an owner" : kind === "nestedGroups" ? "a nested group" : "a member"}.`; renderGroupWizard(); return; }
     const list = state.groupWizard.data[kind];
     if (!list.includes(value)) list.push(value);
     input.value = "";
@@ -1332,6 +1335,7 @@ function groupWizardPeopleStep(kind) {
   return `<div class="wizard-panel"><h3>${owner ? "Assign owners" : "Add members"}</h3><p>${owner ? "Owners can add or remove members and change group settings. At least one owner is required; two is recommended." : "Members receive group mail and can be added or removed later. You can skip this step and add members afterward."}</p>
     <div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup(kind, data[kind])}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="${kind}" type="email" placeholder="user@company.com" aria-label="Add ${owner ? "owner" : "member"} email"><button class="btn secondary" type="button" data-add-wizard-chip="${kind}">${icon("plus")}Add ${owner ? "owner" : "member"}</button></div></div>
     <div class="wizard-note" style="margin-top:14px">${owner ? "New owners will receive group-management access immediately. The group creator is seeded as the first owner." : "New members receive group mail immediately. Use the group drawer after creation for bulk changes."}</div>
+    ${owner ? "" : `<div class="wizard-section"><h4>Nested groups <small class="muted">optional</small></h4><small>Add another group as a member. Mail delivered to this group also reaches the nested group's members, including its nested groups.</small><div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup("nestedGroups", data.nestedGroups || [])}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="nestedGroups" type="email" placeholder="team@company.com" aria-label="Add nested group email"><button class="btn secondary" type="button" data-add-wizard-chip="nestedGroups">${icon("plus")}Add nested group</button></div></div></div>`}
   </div>`;
 }
 
@@ -1355,7 +1359,7 @@ function groupWizardReviewStep() {
     ${section("Group type", 0, [["Type", data.type === "security" ? "Mail-enabled security" : data.type === "shared" ? "Shared mailbox" : "Distribution"]])}
     ${section("Basics", 1, [["Name", data.name], ["Email", email], ["Description", data.description], ["Aliases", data.aliases.join(", ")]])}
     ${section("Owners", 2, [["Owners", data.owners.join(", ")]])}
-    ${section("Members", 3, [["Members", data.members.length ? data.members.join(", ") : "None yet"]])}
+    ${section("Members", 3, [["Members", data.members.length ? data.members.join(", ") : "None yet"], ["Nested groups", (data.nestedGroups || []).length ? data.nestedGroups.join(", ") : "None yet"]])}
     ${section("Settings", 4, [["Privacy", data.privacy === "public" ? "Public" : "Private"], ["Join policy", data.joinLeavePolicy], ["External senders", data.allowExternalSenders ? "Allowed" : "Blocked"], ["Copies to members", data.sendCopiesToMembers ? "Enabled" : "Disabled"], ["Moderation", data.moderated ? `Moderator: ${data.moderatorEmail || state.admin?.email || "creator"}` : "Off"], ["Directory", data.hiddenFromGal ? "Hidden from GAL" : "Visible"]])}
   </div></div>`;
 }
@@ -1430,7 +1434,8 @@ async function submitNewGroupWizard() {
         joinLeavePolicy: data.joinLeavePolicy,
         aliases: data.aliases,
         ownerEmails: data.owners,
-        memberEmails: data.members
+        memberEmails: data.members,
+        nestedGroupEmails: data.nestedGroups
       }
     });
     closeModal();
@@ -1495,6 +1500,7 @@ async function openGroupDrawer(id) {
           <div class="detail-row"><span>Members</span><b>${members.length}</b></div>
           <div class="detail-row"><span>Created</span><b>${formatDate(group.createdAt)}</b></div>
           <div class="detail-row"><span>Aliases</span><b>${aliases.length ? `<span class="group-alias-list">${aliases.map((address) => `<span class="group-alias">${esc(address)}</span>`).join("")}</span>` : "—"}</b></div>
+          <div class="detail-row"><span>Nested groups</span><b>${(group.nestedGroups || []).length}</b></div>
         </div>
         <div class="mini-section"><h3>Delivery settings</h3>
           <div class="detail-list">
@@ -1504,6 +1510,10 @@ async function openGroupDrawer(id) {
             <div class="detail-row"><span>Join / leave</span><b>${esc(group.joinLeavePolicy || "closed")}</b></div>
             <div class="detail-row"><span>Directory visibility</span><b>${group.hiddenFromGal ? "Hidden from GAL" : "Visible"}</b></div>
           </div>
+        </div>
+        <div class="mini-section"><h3>Nested groups</h3>
+          ${(group.nestedGroups || []).length ? group.nestedGroups.map((nested) => `<div class="detail-row"><span><b>${esc(nested.name)}</b><small class="muted" style="display:block">${esc(nested.email)} · ${nested.members} direct member${nested.members === 1 ? "" : "s"}</small></span><b>${canMembers && !mapped ? `<button class="icon-button" data-remove-nested-group="${esc(nested.id)}" aria-label="Remove ${esc(nested.name)}">${icon("x")}</button>` : badge(nested.status)}</b></div>`).join("") : `<div class="empty-mini">No nested groups.</div>`}
+          ${canMembers && !mapped ? `<form id="addGroupNestedForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Nest another group</span><input id="groupNestedSearch" type="email" placeholder="team@company.com" required></label><button class="btn primary" type="submit">${icon("plus")}Add</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">Nested groups deliver to their members. A role-mapped security group cannot contain nested groups.</p>` : mapped ? `<p class="muted" style="font-size:10.5px;margin:7px 0 0">Nested groups are disabled while this group has a role mapping.</p>` : ""}
         </div>
         ${scimRoleMappingSection(group)}${mappedNotice}
         <div class="mini-section"><h3>Members</h3>${members.length ? members.map((member) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:7px"><span class="avatar" style="width:24px;height:24px;font-size:9px;background:${esc(member.color)}">${esc(member.initials)}</span>${esc(member.name)}<small class="muted">${esc(member.memberRole)}</small></span><b>${canMembers ? `<button class="icon-button" data-remove-member="${esc(member.id)}" aria-label="Remove ${esc(member.name)}">${icon("x")}</button>` : esc(member.email)}</b></div>`).join("") : `<div class="empty-mini">No members yet.</div>`}</div>
@@ -1559,6 +1569,21 @@ async function openGroupDrawer(id) {
         await openGroupDrawer(group.id);
       } catch (error) { showError(error); }
     });
+    $("#addGroupNestedForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await api(`groups/${encodeURIComponent(group.id)}/nested`, { method: "POST", body: { groupEmail: $("#groupNestedSearch").value.trim() } });
+        toast("Nested group added");
+        await openGroupDrawer(group.id);
+      } catch (error) { showError(error); }
+    });
+    $$("[data-remove-nested-group]").forEach((button) => button.addEventListener("click", async () => {
+      try {
+        await api(`groups/${encodeURIComponent(group.id)}/nested/${encodeURIComponent(button.dataset.removeNestedGroup)}`, { method: "DELETE" });
+        toast("Nested group removed");
+        await openGroupDrawer(group.id);
+      } catch (error) { showError(error); }
+    }));
     $$("[data-remove-member]").forEach((button) => button.addEventListener("click", async () => {
       try {
         await api(`groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(button.dataset.removeMember)}`, { method: "DELETE" });

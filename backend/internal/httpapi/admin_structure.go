@@ -214,7 +214,8 @@ func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 		       g.privacy, g.hidden_from_gal, g.created_at,
 		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members,
 		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id AND gm.member_role = 'owner') AS owners,
-		       (SELECT count(*) FROM group_email_aliases ga WHERE ga.group_id = g.id AND ga.active) AS aliases
+		       (SELECT count(*) FROM group_email_aliases ga WHERE ga.group_id = g.id AND ga.active) AS aliases,
+		       (SELECT count(*) FROM group_nested_members gn WHERE gn.parent_group_id = g.id) AS nested
 		FROM groups g
 		WHERE g.tenant_id = $1
 		  AND ($2 = '' OR g.name ILIKE $3 OR g.email::text ILIKE $3 OR g.description ILIKE $3)
@@ -233,14 +234,14 @@ func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 		var id, name, email, description, groupType, groupStatus, privacy string
 		var hiddenFromGAL bool
 		var created time.Time
-		var members, owners, aliases int
+		var members, owners, aliases, nested int
 		if rows.Scan(&id, &name, &email, &description, &groupType, &groupStatus, &privacy,
-			&hiddenFromGAL, &created, &members, &owners, &aliases) == nil {
+			&hiddenFromGAL, &created, &members, &owners, &aliases, &nested) == nil {
 			groups = append(groups, map[string]any{
 				"id": id, "name": name, "email": email, "description": description,
 				"type": groupType, "status": groupStatus, "privacy": privacy,
 				"hiddenFromGal": hiddenFromGAL, "members": members, "owners": owners,
-				"aliases": aliases, "createdAt": formatAdminTime(created),
+				"aliases": aliases, "nested": nested, "createdAt": formatAdminTime(created),
 			})
 		}
 	}
@@ -264,6 +265,7 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Aliases              []string `json:"aliases"`
 		OwnerEmails          []string `json:"ownerEmails"`
 		MemberEmails         []string `json:"memberEmails"`
+		NestedGroupEmails    []string `json:"nestedGroupEmails"`
 	}
 	if err := decodeJSON(w, r, &body, 128*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
@@ -345,6 +347,16 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "MEMBER", "These users are not active members of this organization: "+strings.Join(missing, ", "))
 		return
 	}
+	nestedEmails := normalizeGroupEmails(body.NestedGroupEmails)
+	nestedIDs, missingNested, err := s.groupIDMap(r.Context(), sess.ActiveTenantID, nestedEmails)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "GROUP", "Could not resolve nested groups")
+		return
+	}
+	if len(missingNested) > 0 {
+		writeError(w, http.StatusBadRequest, "NESTED_GROUP", "These groups are not active in this organization: "+strings.Join(missingNested, ", "))
+		return
+	}
 
 	ctx := r.Context()
 	tx, err := s.store.DB.Begin(ctx)
@@ -380,6 +392,16 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	for _, email := range nestedEmails {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO group_nested_members (parent_group_id, child_group_id, tenant_id, added_by)
+			VALUES ($1,$2,$3,$4)
+			ON CONFLICT (parent_group_id,child_group_id) DO NOTHING
+		`, id, nestedIDs[email], sess.ActiveTenantID, sess.User.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not add nested groups")
+			return
+		}
+	}
 	for _, email := range ownerEmails {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO group_members (group_id, user_id, member_role, added_by)
@@ -406,7 +428,7 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAdminAudit(ctx, sess, sess.User, "admin.group_created", body.Email, "Created group", map[string]any{
 		"groupId": id, "type": groupType, "privacy": privacy, "aliases": len(aliases),
-		"owners": len(ownerEmails), "members": len(memberEmails),
+		"owners": len(ownerEmails), "members": len(memberEmails), "nested": len(nestedEmails),
 	})
 	group, _ := s.adminGroupDetail(ctx, id, sess.ActiveTenantID)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "group": group})
@@ -451,6 +473,15 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
+	// A role mapping and nested-group changes exclude each other. Acquire the
+	// tenant nesting lock before the group row lock so the two operations cannot
+	// deadlock on opposite lock orders.
+	if body.ScimRole != nil {
+		if err := lockGroupNesting(ctx, tx, sess.ActiveTenantID); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not update group")
+			return
+		}
+	}
 	// Lock the group before reading its mapping or writing anything: concurrent
 	// membership changes must serialize against mapping/status updates.
 	existing, err := scimGroupByIDTx(ctx, tx, sess.ActiveTenantID, r.PathValue("id"))
@@ -599,6 +630,17 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if scimRole != "" && groupType != "security" {
 		writeError(w, http.StatusBadRequest, "ROLE", "Group role mapping is only available for security groups")
 		return
+	}
+	if scimRole != "" && scimRole != existing.ScimRole {
+		var nested int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM group_nested_members WHERE parent_group_id = $1 AND tenant_id = $2`, existing.ID, sess.ActiveTenantID).Scan(&nested); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not validate group nesting")
+			return
+		}
+		if nested > 0 {
+			writeError(w, http.StatusBadRequest, "ROLE", "Remove nested groups before mapping this group to an administrator role")
+			return
+		}
 	}
 	mappingChanged := body.ScimRole != nil && scimRole != existing.ScimRole
 	statusChanged := status != existing.Status
@@ -943,6 +985,10 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 	if err != nil {
 		return nil, err
 	}
+	nestedGroups, err := s.groupNestedDetail(ctx, tenantID, groupID)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"id": groupID, "name": name, "email": email, "description": description,
 		"type": groupType, "status": status, "scimRole": scimRole, "createdAt": formatAdminTime(created),
@@ -950,6 +996,7 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 		"sendCopiesToMembers": sendCopiesToMembers, "moderated": moderated,
 		"moderatorEmail": moderatorEmail, "hiddenFromGal": hiddenFromGAL,
 		"joinLeavePolicy": joinPolicy, "aliases": aliases, "owners": owners,
+		"nestedGroups": nestedGroups, "nestedCount": len(nestedGroups),
 		"members": members, "memberCount": len(members), "ownerCount": len(owners),
 	}, nil
 }

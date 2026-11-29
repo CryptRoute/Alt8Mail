@@ -177,6 +177,8 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /groups/{id}", s.adminRequirePermission("groups.manage", s.adminDeleteGroup))
 	mux.HandleFunc("POST /groups/{id}/members", s.adminRequirePermission("groups.manage", s.adminAddGroupMember))
 	mux.HandleFunc("DELETE /groups/{id}/members/{userId}", s.adminRequirePermission("groups.manage", s.adminRemoveGroupMember))
+	mux.HandleFunc("POST /groups/{id}/nested", s.adminRequirePermission("groups.manage", s.adminAddGroupNested))
+	mux.HandleFunc("DELETE /groups/{id}/nested/{childId}", s.adminRequirePermission("groups.manage", s.adminRemoveGroupNested))
 
 	mux.HandleFunc("GET /org-units", s.adminRequirePermission("orgunits.read", s.adminListOrgUnits))
 	mux.HandleFunc("POST /org-units", s.adminRequirePermission("orgunits.manage", s.adminCreateOrgUnit))
