@@ -235,6 +235,28 @@ func mailReportDomainAuthSQL(tenantID string, filters mailReportFilters) (string
 	return query, b.args
 }
 
+func mailReportTransportRuleSQL(tenantID string, filters mailReportFilters) (string, []any) {
+	b := &reportSQLBuilder{}
+	b.add("r.tenant_id = %s", tenantID)
+	b.add("r.created_at >= %s", filters.fromTime)
+	b.add("r.created_at <= %s", filters.toTime)
+	addReportStatusCondition(b, "lower(r.result)", reportStatusValues(filters))
+	if filters.Query != "" {
+		placeholder := b.bind(reportLikeFilter(filters.Query))
+		b.addRaw(fmt.Sprintf(
+			"(rl.name ILIKE %s OR r.message_id ILIKE %s OR r.queue_id ILIKE %s OR r.action ILIKE %s)",
+			placeholder, placeholder, placeholder, placeholder))
+	}
+	limit := b.bind(filters.Limit)
+	query := `
+		SELECT r.created_at, rl.name, r.rule_id, r.action, r.result, r.message_id, r.queue_id, r.duration_ms
+		FROM public.mail_flow_rule_runs r
+		JOIN public.mail_flow_rules rl ON rl.id = r.rule_id AND rl.tenant_id = r.tenant_id` + b.where() + `
+		ORDER BY r.created_at DESC
+		LIMIT ` + limit
+	return query, b.args
+}
+
 func mailReportTopSQL(tenantID string, filters mailReportFilters) (string, []any) {
 	b := &reportSQLBuilder{}
 	buildEventReportFilters(b, tenantID, filters, false)

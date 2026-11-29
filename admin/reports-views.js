@@ -24,7 +24,7 @@ function reportSpec(key) {
 }
 
 function reportCategoryIcon(category) {
-  return { Delivery: "send", Access: "key", Security: "shield", Usage: "grid" }[category] || "list";
+  return { Delivery: "send", Access: "key", Security: "shield", Usage: "grid", "Mail flow": "shield" }[category] || "list";
 }
 
 function reportStatusLabel(status) {

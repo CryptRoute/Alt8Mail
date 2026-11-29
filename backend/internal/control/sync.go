@@ -256,6 +256,11 @@ func (s *Server) performConfigSync(ctx context.Context, actorID, trigger string)
 	} else if policyChanged {
 		filesChanged++
 	}
+	if flowdChanged, err := s.syncFlowdMilterConfig(ctx); err != nil {
+		warnings = append(warnings, "Transport rule milter: "+err.Error())
+	} else if flowdChanged {
+		filesChanged++
+	}
 	if filesChanged > 0 {
 		if _, err := runCommand(ctx, 20*time.Second, "postmap", filepath.Join(s.cfg.PostfixDir, "suppressions")); err != nil {
 			warnings = append(warnings, "postmap suppressions failed")

@@ -21,7 +21,7 @@ die() { printf '[%s] ERROR: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; exit 1; }
 [[ -r "$CONFIG" ]] || die "missing $CONFIG"
 # shellcheck disable=SC1090
 . "$CONFIG"
-SERVICES="${A8M_SERVICES:-a8m-server a8m-admin alt8mail-control}"
+SERVICES="${A8M_SERVICES:-a8m-server a8m-admin alt8mail-control a8m-flowd}"
 BACKUP_DIR="${1:-}"
 [[ -n "$BACKUP_DIR" ]] || die "usage: alt8mail-recover-db.sh /var/backups/alt8mail/update-YYYYMMDDTHHMMSSZ"
 [[ -s "$BACKUP_DIR/database.dump" ]] || die "missing $BACKUP_DIR/database.dump"

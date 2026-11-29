@@ -151,6 +151,21 @@ var mailReportSpecs = []mailReportSpec{
 		Filters: []string{"from", "to", "domain", "limit"},
 	},
 	{
+		Key: "transport_rule_matches", Name: "Transport rule matches", Category: "Mail flow", DefaultDays: 7,
+		Description: "Transport rule executions with the matching rule, action summary and delivery result.",
+		Columns: reportColumns(
+			"eventAt", "Time",
+			"ruleName", "Rule",
+			"ruleId", "Rule ID",
+			"action", "Action",
+			"result", "Result",
+			"messageId", "Message ID",
+			"queueId", "Queue ID",
+			"durationMs", "Duration (ms)",
+		),
+		Filters: []string{"from", "to", "status", "q", "limit"},
+	},
+	{
 		Key: "top_senders_recipients", Name: "Top senders and recipients", Category: "Usage", DefaultDays: 7,
 		Description: "Highest-volume senders and recipients in the selected period, with message counts and total size.",
 		Columns: reportColumns(

@@ -11,6 +11,7 @@ phase_release() {
   resolve_release_source || { ui_err "No built release is available"; return 1; }
   local src="$A8M_RELEASE_SOURCE"
   [[ -x "$src/bin/a8m-server" ]] || { ui_err "Release has no bin/a8m-server: $src"; return 1; }
+  [[ -x "$src/bin/a8m-flowd" ]] || { ui_err "Release has no bin/a8m-flowd: $src"; return 1; }
 
   ui_task "Installing the release into $A8M_RELEASES_DIR/$A8M_VERSION"
   local release_dir="$A8M_RELEASES_DIR/$A8M_VERSION"
@@ -98,13 +99,13 @@ phase_release() {
   fi
 
   ui_task "Starting Alt8Mail web, admin and Control services"
-  for unit in a8m-server a8m-admin alt8mail-control; do
+  for unit in a8m-server a8m-admin alt8mail-control a8m-flowd; do
     run release -- systemctl enable --now "$unit" || return 1
   done
   for unit in a8m-mailprovision.timer a8m-dkimprovision.timer; do
     run release -- systemctl enable --now "$unit" || return 1
   done
-  for unit in a8m-server a8m-admin alt8mail-control; do
+  for unit in a8m-server a8m-admin alt8mail-control a8m-flowd; do
     run release -- systemctl restart "$unit" || return 1
   done
   run release -- systemctl enable --now a8m-office-agent \

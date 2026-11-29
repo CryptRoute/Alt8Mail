@@ -35,7 +35,7 @@ var adminPermissionCatalog = []permissionDescriptor{
 	{"resources.manage", "Manage resources", "Workspace", "Create, edit and archive rooms and equipment, and set their booking policy.", "medium"},
 	{"mailflow.read", "View mail flow", "Mail flow", "Read message trace list/detail and saved trace queries.", "low"},
 	{"mailflow.trace", "Run message traces and exports", "Mail flow", "Run message traces and download CSV/JSON results.", "medium"},
-	{"mailflow.manage", "Manage mail flow", "Mail flow", "Manage shared trace queries, retention and later transport rules/connectors.", "critical"},
+	{"mailflow.manage", "Manage mail flow", "Mail flow", "Manage shared trace queries, retention, transport rules and connectors.", "critical"},
 	{"reports.read", "View mail reports", "Reports", "Read the report catalog, run history and saved schedules.", "low"},
 	{"reports.run", "Run and download mail reports", "Reports", "Run reports, download CSV/JSON artifacts and manage report schedules.", "medium"},
 	{"orgunits.read", "View org units", "Directory", "View the organization unit tree.", "low"},

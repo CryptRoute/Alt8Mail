@@ -51,7 +51,7 @@ distro_core_units() {
 # Units that support the stack. They should be enabled and running after a
 # successful install, but they do not carry mail or HTTP traffic themselves.
 distro_support_units() {
-  echo "rsyslog cron chrony"
+  echo "rsyslog cron chrony a8m-flowd"
 }
 
 # Units that improve the deployment but must not abort the install when the

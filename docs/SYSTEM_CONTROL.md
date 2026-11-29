@@ -460,6 +460,7 @@ The installer:
 | `CONTROL_CERTBOT_WEBROOT` | `/var/www/certbot` | Certbot webroot challenge |
 | `CONTROL_SMTP_ADDR` | `127.0.0.1:25` | Local SMTP test path |
 | `CONTROL_POLICY_LISTEN` | `127.0.0.1:10040` | Postfix policy daemon |
+| `CONTROL_FLOWD_LISTEN` | `127.0.0.1:11331` | Transport-rule milter registered before Rspamd |
 | `CONTROL_REDIS_PASSWORD_FILE` | `/opt/a8m/secrets/redis_password` | Redis auth file; contents are never logged |
 | `CONTROL_INGEST_INTERVAL` | `8s` | Mail-log polling interval |
 | `CONTROL_HEALTH_INTERVAL` | `15s` | Service-monitor interval |

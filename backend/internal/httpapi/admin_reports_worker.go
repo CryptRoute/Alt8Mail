@@ -279,6 +279,10 @@ func (s *Server) streamMailReport(ctx context.Context, sink *reportSink, spec ma
 		query, args := mailReportDomainAuthSQL(tenantID, filters)
 		_, err := s.streamReportRows(ctx, sink, query, args)
 		return err
+	case "transport_rule_matches":
+		query, args := mailReportTransportRuleSQL(tenantID, filters)
+		_, err := s.streamReportRows(ctx, sink, query, args)
+		return err
 	case "top_senders_recipients":
 		query, args := mailReportTopSQL(tenantID, filters)
 		_, err := s.streamReportRows(ctx, sink, query, args)

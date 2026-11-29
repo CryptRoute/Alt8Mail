@@ -10,7 +10,7 @@ phase_health() {
   local core_units=($(distro_core_units))
   local support_units=($(distro_support_units))
   local optional_units=($(distro_optional_units))
-  local app_units=(a8m-server a8m-admin alt8mail-control)
+  local app_units=(a8m-server a8m-admin alt8mail-control a8m-flowd)
   local cluster_unit="postgresql@${A8M_PG_MAJOR}-main"
   local units=("${core_units[@]}" "$cluster_unit" "${support_units[@]}"
     "${optional_units[@]}" "${app_units[@]}")
@@ -90,7 +90,7 @@ phase_health() {
   fi
 
   if (( failed )); then
-    ui_warn "Some checks failed. Inspect: journalctl -u a8m-server -u a8m-admin -u alt8mail-control"
+    ui_warn "Some checks failed. Inspect: journalctl -u a8m-server -u a8m-admin -u alt8mail-control -u a8m-flowd"
     return 1
   fi
   ui_ok "All health checks passed"

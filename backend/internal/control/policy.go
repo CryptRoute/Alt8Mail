@@ -247,6 +247,39 @@ func burstText(burst int) string {
 	return fmt.Sprintf(" + %d burst", burst)
 }
 
+// syncFlowdMilterConfig registers a8m-flowd before Rspamd. The default action
+// remains accept so a missing flowd cannot stop mail delivery; the service
+// health checks surface that state to the operator.
+func (s *Server) syncFlowdMilterConfig(ctx context.Context) (bool, error) {
+	directive := "inet:" + s.cfg.FlowdListen
+	changed := false
+	for _, key := range []string{"smtpd_milters", "non_smtpd_milters"} {
+		result, _ := runCommand(ctx, 10*time.Second, "postconf", "-h", key)
+		current := strings.TrimSpace(result.Stdout)
+		parts := []string{}
+		for _, part := range strings.Split(current, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				parts = append(parts, part)
+			}
+		}
+		if len(parts) > 0 && parts[0] == directive {
+			continue
+		}
+		nextParts := []string{directive}
+		for _, part := range parts {
+			if part != directive {
+				nextParts = append(nextParts, part)
+			}
+		}
+		keyChanged, err := postconfEnsure(ctx, key, strings.Join(nextParts, ", "))
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || keyChanged
+	}
+	return changed, nil
+}
+
 func (s *Server) syncPolicyServiceConfig(ctx context.Context) (bool, error) {
 	changed, err := postconfEnsureAppend(ctx, "smtpd_recipient_restrictions",
 		"check_policy_service inet:"+s.cfg.PolicyListen)

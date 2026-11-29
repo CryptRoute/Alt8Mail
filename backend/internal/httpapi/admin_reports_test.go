@@ -17,6 +17,7 @@ func TestMailReportCatalogFirstWave(t *testing.T) {
 	expected := []string{
 		"auto_forwarded", "inbound_messages", "outbound_messages", "ndr_details",
 		"queued_deferred", "smtp_auth_clients", "domain_authentication", "top_senders_recipients",
+		"transport_rule_matches",
 	}
 	if len(mailReportSpecs) != len(expected) {
 		t.Fatalf("catalog has %d reports, want %d", len(mailReportSpecs), len(expected))

@@ -38,7 +38,7 @@ A8M_REPO="${A8M_REPO:-git@github.com:CryptRoute/Alt8Mail.git}"
 A8M_REPO_HTTPS="${A8M_REPO_HTTPS:-}"
 A8M_GIT_KEY="${A8M_GIT_KEY:-/etc/a8m/github_readonly}"
 A8M_CHANNEL="${A8M_CHANNEL:-stable}"
-A8M_SERVICES="${A8M_SERVICES:-a8m-server a8m-admin alt8mail-control a8m-office-agent}"
+A8M_SERVICES="${A8M_SERVICES:-a8m-server a8m-admin alt8mail-control a8m-flowd a8m-office-agent}"
 A8M_RELEASE_BASE_URL="${A8M_RELEASE_BASE_URL:-https://github.com/CryptRoute/Alt8Mail/releases/download}"
 A8M_PREFER_RELEASE_ASSET="${A8M_PREFER_RELEASE_ASSET:-1}"
 A8M_MIN_FREE_MB="${A8M_MIN_FREE_MB:-1024}"
@@ -285,7 +285,7 @@ runuser -u postgres -- pg_dump -Fc -d a8m > "$BACKUP_DIR/database.dump"
 tar -C /etc -czf "$BACKUP_DIR/config.tar.gz" a8m 2>/dev/null || true
 tar -C /opt -czf "$BACKUP_DIR/control-config.tar.gz" alt8mail 2>/dev/null || true
 tar -C /etc/systemd/system -czf "$BACKUP_DIR/units.tar.gz" \
-  a8m-server.service a8m-admin.service alt8mail-control.service \
+  a8m-server.service a8m-admin.service alt8mail-control.service a8m-flowd.service \
   a8m-mailprovision.service a8m-mailprovision.timer \
   a8m-dkimprovision.service a8m-dkimprovision.timer 2>/dev/null || true
 printf '%s\n' "$CURRENT_VERSION" > "$BACKUP_DIR/previous-version"
@@ -447,6 +447,9 @@ for unit in "$TARGET_RELEASE"/deploy/systemd/*.service "$TARGET_RELEASE"/deploy/
   install -m 0644 "$unit" "/etc/systemd/system/$(basename "$unit")"
 done
 systemctl daemon-reload
+if [[ -f /etc/systemd/system/a8m-flowd.service && " $A8M_SERVICES " != *" a8m-flowd "* ]]; then
+  A8M_SERVICES="$A8M_SERVICES a8m-flowd"
+fi
 if [[ -f /etc/systemd/system/a8m-office-agent.service && " $A8M_SERVICES " != *" a8m-office-agent "* ]]; then
   A8M_SERVICES="$A8M_SERVICES a8m-office-agent"
 fi

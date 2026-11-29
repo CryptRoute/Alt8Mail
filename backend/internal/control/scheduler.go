@@ -30,6 +30,13 @@ func (s *Server) Start(ctx context.Context) {
 			s.logger.Warn("postfix reload after policy configuration failed", "err", err)
 		}
 	}
+	if changed, err := s.syncFlowdMilterConfig(ctx); err != nil {
+		s.logger.Warn("transport rule milter configuration failed", "err", err)
+	} else if changed {
+		if err := reloadPostfix(ctx); err != nil {
+			s.logger.Warn("postfix reload after transport rule milter configuration failed", "err", err)
+		}
+	}
 
 	go s.runStorageSampler(ctx)
 	go s.runStorageFinalizer(ctx)

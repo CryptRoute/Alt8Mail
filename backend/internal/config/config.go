@@ -24,6 +24,8 @@ type Config struct {
 	UploadDir             string
 	ReportDir             string
 	ReportRetentionDays   int
+	FlowdListen           string
+	FlowdMaxBodyMB        int
 	DatabaseURL           string
 	DBMaxConns            int32
 	MemoryLimitMB         int
@@ -178,6 +180,8 @@ func Load() (Config, error) {
 		UploadDir:                   env("ALT8MAIL_UPLOAD_DIR", "./data/uploads"),
 		ReportDir:                   env("ALT8MAIL_REPORT_DIR", "/var/lib/a8m/reports"),
 		ReportRetentionDays:         envInt("ALT8MAIL_REPORT_RETENTION_DAYS", 30),
+		FlowdListen:                 env("ALT8MAIL_FLOWD_LISTEN", "127.0.0.1:11331"),
+		FlowdMaxBodyMB:              envInt("ALT8MAIL_FLOWD_MAX_BODY_MB", 8),
 		RedisAddr:                   env("ALT8MAIL_REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword:               os.Getenv("ALT8MAIL_REDIS_PASSWORD"),
 		SessionSecret:               os.Getenv("ALT8MAIL_SESSION_SECRET"),

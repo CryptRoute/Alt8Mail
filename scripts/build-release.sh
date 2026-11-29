@@ -91,6 +91,7 @@ echo "building Alt8Mail $VERSION for $GOOS_TARGET/$GOARCH_TARGET"
   go build -trimpath -ldflags "-s -w" -o "$STAGE/bin/a8m-storage-runner" ./cmd/storagerunner
   go build -trimpath -ldflags "-s -w" -o "$STAGE/bin/a8m-dkimprovision" ./cmd/dkimprovision
   go build -trimpath -ldflags "-s -w -X main.version=$VERSION $LICENSE_LDFLAGS" -o "$STAGE/bin/alt8mail-control" ./cmd/control
+  go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/bin/a8m-flowd" ./cmd/flowd
   go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/bin/a8m-addon-relay" ./cmd/addonrelay
   go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/bin/a8m-office-agent" ./cmd/officeagent
 )
@@ -136,6 +137,7 @@ CONTROL_CERTBOT_DIR=/etc/letsencrypt/live
 CONTROL_CERTBOT_WEBROOT=/var/www/certbot
 CONTROL_SMTP_ADDR=127.0.0.1:25
 CONTROL_POLICY_LISTEN=127.0.0.1:10040
+CONTROL_FLOWD_LISTEN=127.0.0.1:11331
 CONTROL_REDIS_ADDR=127.0.0.1:6379
 CONTROL_REDIS_PASSWORD_FILE=/opt/a8m/secrets/redis_password
 CONTROL_OFFICE_AGENT_URL=http://127.0.0.1:8098

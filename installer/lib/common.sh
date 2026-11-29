@@ -106,7 +106,7 @@ normalize_email() {
 
 normalize_release_bin() {  # normalize_release_bin <release-root>
   local root="$1"
-  [[ -d "$root/bin" && -f "$root/bin/a8m-server" ]] || return 1
+  [[ -d "$root/bin" && -f "$root/bin/a8m-server" && -f "$root/bin/a8m-flowd" ]] || return 1
   # Archives assembled on a Windows host can lose the executable bit. The
   # release is still valid; restore the bit before testing or installing it.
   chmod 0755 "$root/bin/"* 2>/dev/null || true

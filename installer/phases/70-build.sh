@@ -67,6 +67,8 @@ phase_build() {
   A8M_RELEASE_SOURCE="$build_root/alt8mail-$A8M_VERSION"
   [[ -x "$A8M_RELEASE_SOURCE/bin/a8m-server" ]] \
     || { ui_err "The release build did not produce bin/a8m-server"; return 1; }
+  [[ -x "$A8M_RELEASE_SOURCE/bin/a8m-flowd" ]] \
+    || { ui_err "The release build did not produce bin/a8m-flowd"; return 1; }
   export A8M_RELEASE_SOURCE
   ui_ok "Release built: $A8M_RELEASE_SOURCE"
 }
