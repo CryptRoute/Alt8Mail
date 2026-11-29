@@ -31,7 +31,9 @@ type Host interface {
 	ProvisionImportedUser(ctx context.Context, req core.MailImportProvisionRequest) (string, string, string, error)
 	ReissueImportedUserCredentials(ctx context.Context, userID, email string) (string, string, error)
 	SendMigrationNotice(ctx context.Context, tenantID, preferredUserID, to, name, mailbox, password string) error
+	SendMigrationReport(ctx context.Context, tenantID, preferredUserID, to, subject, body string) error
 	ImportScan(ctx context.Context, data []byte) (bool, error)
+	DomainVerified(ctx context.Context, tenantID, domain string) bool
 }
 
 // AdminCreate handles POST /mail-import/jobs.

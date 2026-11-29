@@ -25,6 +25,10 @@ func (h migrationTestHost) Principal(*http.Request) (core.Principal, bool) {
 	return h.principal, true
 }
 func (h migrationTestHost) AuditAdmin(*http.Request, string, string, string, map[string]any) {}
+func (h migrationTestHost) SendMigrationReport(context.Context, string, string, string, string, string) error {
+	return nil
+}
+func (h migrationTestHost) DomainVerified(context.Context, string, string) bool { return true }
 
 func TestMailImportFidelityIntegration(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("A8M_SCIM_TEST_DSN"))

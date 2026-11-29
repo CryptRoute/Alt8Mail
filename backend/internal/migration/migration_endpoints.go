@@ -465,7 +465,10 @@ func (m Module) AdminTestEndpoint(w http.ResponseWriter, r *http.Request) {
 			if protocol == "alt8mail" {
 				protocol = "imap"
 			}
-			job := mailImportJobRecord{Protocol: protocol, Host: endpoint.Host, Port: endpoint.Port, Security: endpoint.Security}
+			job := mailImportJobRecord{
+				Protocol: protocol, Host: endpoint.Host, Port: endpoint.Port,
+				Security: endpoint.Security, SkipVerify: migrationEndpointSkipVerify(endpoint.Settings),
+			}
 			if testErr := m.validateSourceLogin(job, endpoint.Username, secret); testErr != nil {
 				message = truncate(sanitizeMailText(testErr.Error()), 500)
 			} else {
@@ -498,6 +501,15 @@ func (m Module) AdminTestEndpoint(w http.ResponseWriter, r *http.Request) {
 		"ok": state == "valid", "state": state, "message": message, "latencyMs": latency,
 		"testedAt": formatAdminTime(time.Now().UTC()),
 	})
+}
+
+func migrationEndpointSkipVerify(settings []byte) bool {
+	var values map[string]any
+	if len(settings) == 0 || json.Unmarshal(settings, &values) != nil {
+		return false
+	}
+	value, _ := values["skipVerify"].(bool)
+	return value
 }
 
 func valueOrZero(value *string) string {

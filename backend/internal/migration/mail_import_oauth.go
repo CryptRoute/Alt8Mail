@@ -204,7 +204,7 @@ func ensureImportTarget(target interface {
 	return err
 }
 
-func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, plain, targetEmail, cursorJSON, itemID string) (int64, int64, error) {
+func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, plain, targetEmail, cursorJSON, itemID string, folderFilter migrationFolderFilter, dateFrom, dateTo *time.Time) (int64, int64, error) {
 	token, err := m.importOAuthAccessToken(ctx, "gmail", plain)
 	if err != nil {
 		m.mailImportEvent(ctx, job.ID, itemID, "error", "source", "Gmail token is unavailable", err.Error())
@@ -241,9 +241,17 @@ func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord,
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return imported, total, errMailImportCancelled
 		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return imported, total, errMailImportPaused
+		}
 		query := url.Values{"maxResults": {"100"}, "includeSpamTrash": {"true"}}
+		q := []string{}
 		if cursor["gmailAfter"] > 0 {
-			query.Set("q", fmt.Sprintf("after:%d", cursor["gmailAfter"]/1000))
+			q = append(q, fmt.Sprintf("after:%d", cursor["gmailAfter"]/1000))
+		}
+		q = append(q, gmailDateQuery(dateFrom, dateTo)...)
+		if len(q) > 0 {
+			query.Set("q", strings.Join(q, " "))
 		}
 		if pageToken != "" {
 			query.Set("pageToken", pageToken)
@@ -261,6 +269,9 @@ func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord,
 			if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 				return imported, total, errMailImportCancelled
 			}
+			if m.mailImportPaused(ctx, job.ID) {
+				return imported, total, errMailImportPaused
+			}
 			total++
 			var message struct {
 				ID           string   `json:"id"`
@@ -277,6 +288,9 @@ func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord,
 			}
 			raw, decodeErr := decodeGmailRaw(message.Raw)
 			if decodeErr != nil || len(raw) == 0 || int64(len(raw)) > maxBytes {
+				if int64(len(raw)) > maxBytes {
+					m.mailImportEvent(ctx, job.ID, itemID, "warn", "gmail", "Skipped an oversized message", listed.ID)
+				}
 				m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
 				continue
 			}
@@ -284,6 +298,10 @@ func (m Module) importGmailMailbox(ctx context.Context, job mailImportJobRecord,
 			received := time.Now()
 			if stamp, err := parseInt64String(message.InternalDate); err == nil && stamp > 0 {
 				received = time.Unix(stamp/1000, 0)
+			}
+			if !folderFilter.allows("", folder) || !migrationDateInRange(received, dateFrom, dateTo) {
+				m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
+				continue
 			}
 			messageID := strings.ToLower(strings.TrimSpace(rawMessageID(raw)))
 			if messageID != "" && existingFor(folder)[messageID] {
@@ -378,7 +396,7 @@ func gmailImportFolder(labels []string) (string, []string) {
 	return folder, flags
 }
 
-func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, plain, targetEmail, cursorJSON, itemID string) (int64, int64, error) {
+func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, plain, targetEmail, cursorJSON, itemID string, folderFilter migrationFolderFilter, dateFrom, dateTo *time.Time) (int64, int64, error) {
 	token, err := m.importOAuthAccessToken(ctx, "graph", plain)
 	if err != nil {
 		m.mailImportEvent(ctx, job.ID, itemID, "error", "source", "Microsoft Graph token is unavailable", err.Error())
@@ -424,12 +442,25 @@ func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord,
 	}
 	var imported, total, quarantined int64
 	next := m.graphBase() + "/me/messages?$top=50&$select=id,internetMessageId,receivedDateTime,isRead,flag,parentFolderId"
+	graphFilters := []string{}
 	if since := cursor["graphSince"]; since > 0 {
-		next += "&$filter=" + url.QueryEscape("receivedDateTime gt "+time.Unix(since, 0).UTC().Format(time.RFC3339))
+		graphFilters = append(graphFilters, "receivedDateTime gt "+time.Unix(since, 0).UTC().Format(time.RFC3339))
+	}
+	if dateFrom != nil {
+		graphFilters = append(graphFilters, "receivedDateTime ge "+dateFrom.UTC().Format(time.RFC3339))
+	}
+	if dateTo != nil {
+		graphFilters = append(graphFilters, "receivedDateTime le "+dateTo.UTC().Format(time.RFC3339))
+	}
+	if len(graphFilters) > 0 {
+		next += "&$filter=" + url.QueryEscape(strings.Join(graphFilters, " and "))
 	}
 	for pages := 0; pages < 100 && next != ""; pages++ {
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return imported, total, errMailImportCancelled
+		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return imported, total, errMailImportPaused
 		}
 		var page struct {
 			Value []struct {
@@ -451,6 +482,9 @@ func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord,
 			if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 				return imported, total, errMailImportCancelled
 			}
+			if m.mailImportPaused(ctx, job.ID) {
+				return imported, total, errMailImportPaused
+			}
 			total++
 			received, _ := time.Parse(time.RFC3339, listed.ReceivedDateTime)
 			if received.Unix() > cursor["graphSince"] {
@@ -458,6 +492,7 @@ func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord,
 			}
 			raw, err := m.importOAuthBytes(ctx, "graph", m.graphBase()+"/me/messages/"+url.PathEscape(listed.ID)+"/$value", token, maxBytes)
 			if err == errMailImportMessageTooLarge {
+				m.mailImportEvent(ctx, job.ID, itemID, "warn", "graph", "Skipped an oversized message", listed.ID)
 				m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
 				continue
 			}
@@ -471,6 +506,10 @@ func (m Module) importGraphMailbox(ctx context.Context, job mailImportJobRecord,
 			folder := graphFolderName("", "")
 			if name, ok := folderNames[listed.ParentFolderID]; ok {
 				folder = name
+			}
+			if !folderFilter.allows("", folder) || !migrationDateInRange(received, dateFrom, dateTo) {
+				m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
+				continue
 			}
 			messageID := strings.ToLower(strings.TrimSpace(listed.InternetMessageID))
 			if messageID == "" {

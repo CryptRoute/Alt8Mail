@@ -27,7 +27,7 @@ type minimalPOP3 struct {
 	buf  *bufio.Writer
 }
 
-func dialPOP3(host string, port int, security string) (*minimalPOP3, error) {
+func dialPOP3(host string, port int, security string, skipVerify bool) (*minimalPOP3, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(port))
 	conn, err := net.DialTimeout("tcp", address, 12*time.Second)
 	if err != nil {
@@ -40,7 +40,7 @@ func dialPOP3(host string, port int, security string) (*minimalPOP3, error) {
 		return nil, err
 	}
 	if security == "ssl" {
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: skipVerify}) // #nosec G402 -- explicit endpoint setting with admin warning
 		if err := tlsConn.Handshake(); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("POP3 TLS handshake: %w", err)
@@ -53,7 +53,7 @@ func dialPOP3(host string, port int, security string) (*minimalPOP3, error) {
 			conn.Close()
 			return nil, fmt.Errorf("POP3 STLS rejected: %w", err)
 		}
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: skipVerify}) // #nosec G402 -- explicit endpoint setting with admin warning
 		if err := tlsConn.Handshake(); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("POP3 STARTTLS handshake: %w", err)
@@ -163,8 +163,8 @@ func (p *minimalPOP3) retrieve(index int, maxBytes int64) ([]byte, error) {
 	return []byte(buffer.String()), nil
 }
 
-func validatePOP3Login(host string, port int, security, user, password string) error {
-	client, err := dialPOP3(host, port, security)
+func validatePOP3Login(host string, port int, security, user, password string, skipVerify bool) error {
+	client, err := dialPOP3(host, port, security, skipVerify)
 	if err != nil {
 		return err
 	}

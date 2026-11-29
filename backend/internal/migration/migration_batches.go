@@ -118,6 +118,17 @@ func (m Module) migrationBatchPayload(batch migrationBatchRecord) map[string]any
 		"createdAt": formatAdminTime(batch.CreatedAt), "startedAt": formatAdminTimePtr(batch.StartedAt),
 		"completedAt": formatAdminTimePtr(batch.CompletedAt),
 	}
+	if batch.StartedAt != nil {
+		end := time.Now()
+		if batch.CompletedAt != nil {
+			end = *batch.CompletedAt
+		}
+		seconds := int(end.Sub(*batch.StartedAt).Seconds())
+		if seconds < 0 {
+			seconds = 0
+		}
+		payload["durationSeconds"] = seconds
+	}
 	return payload
 }
 
@@ -128,6 +139,21 @@ func formatAdminTimePtr(value *time.Time) string {
 	return formatAdminTime(*value)
 }
 
+type migrationBatchItemInput struct {
+	Email         string          `json:"email"`
+	Password      string          `json:"password"`
+	NotifyEmail   string          `json:"notifyEmail"`
+	TargetMode    string          `json:"targetMode"`
+	TargetUserID  string          `json:"targetUserId"`
+	TargetEmail   string          `json:"targetEmail"`
+	TargetName    string          `json:"targetName"`
+	TargetRole    string          `json:"targetRole"`
+	TargetQuotaGB float64         `json:"targetQuotaGb"`
+	FolderFilter  json.RawMessage `json:"folderFilter"`
+	DateFrom      string          `json:"dateFrom"`
+	DateTo        string          `json:"dateTo"`
+}
+
 type migrationBatchBody struct {
 	Name             string                    `json:"name"`
 	EndpointID       string                    `json:"endpointId"`
@@ -135,7 +161,7 @@ type migrationBatchBody struct {
 	Host             string                    `json:"host"`
 	Port             int                       `json:"port"`
 	Security         string                    `json:"security"`
-	Items            []mailImportItemInput     `json:"items"`
+	Items            []migrationBatchItemInput `json:"items"`
 	Options          *mailImportRequestOptions `json:"options"`
 	Configuration    json.RawMessage           `json:"configuration"`
 	MigrationPath    string                    `json:"migrationPath"`
@@ -277,6 +303,18 @@ func normalizeMigrationJSONObject(raw json.RawMessage, label string) ([]byte, er
 	return raw, nil
 }
 
+func normalizeMigrationDateEnd(raw, label string) (*time.Time, error) {
+	value, err := normalizeMigrationDate(raw, label)
+	if err != nil || value == nil {
+		return value, err
+	}
+	if strings.Contains(strings.TrimSpace(raw), "T") {
+		return value, nil
+	}
+	end := time.Date(value.Year(), value.Month(), value.Day(), 23, 59, 59, 999999999, time.UTC)
+	return &end, nil
+}
+
 func normalizeMigrationDate(raw, label string) (*time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -288,6 +326,129 @@ func normalizeMigrationDate(raw, label string) (*time.Time, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s must be a date or RFC3339 timestamp", label)
+}
+
+type normalizedMigrationBatchItem struct {
+	Email        string
+	Password     string
+	NotifyEmail  string
+	TargetMode   string
+	TargetUserID string
+	TargetEmail  string
+	TargetName   string
+	TargetRole   string
+	Quota        int64
+	FolderFilter []byte
+	DateFrom     *time.Time
+	DateTo       *time.Time
+}
+
+func (m Module) normalizeMigrationBatchItems(ctx context.Context, tenantID string, r *http.Request, raw []migrationBatchItemInput, batchFolder []byte, batchFrom, batchTo *time.Time) ([]normalizedMigrationBatchItem, error) {
+	plain := make([]mailImportItemInput, 0, len(raw))
+	byEmail := map[string]migrationBatchItemInput{}
+	for _, item := range raw {
+		plain = append(plain, mailImportItemInput{Email: item.Email, Password: item.Password, NotifyEmail: item.NotifyEmail})
+		email, err := normalizeMailImportEmail(item.Email)
+		if err == nil {
+			byEmail[email] = item
+		}
+	}
+	normalized, err := normalizeMailImportItems(plain)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]normalizedMigrationBatchItem, 0, len(normalized))
+	canAssignAdmin := m.host.AdminCan(r, "roles.manage")
+	for index, item := range normalized {
+		source := byEmail[item.Email]
+		mode := strings.ToLower(strings.TrimSpace(source.TargetMode))
+		if mode == "" {
+			mode = "new"
+		}
+		if mode != "existing" && mode != "new" {
+			return nil, fmt.Errorf("row %d: target mode must be existing or new", index+1)
+		}
+		role := strings.ToLower(strings.TrimSpace(source.TargetRole))
+		if !validUserRole(role) {
+			role = "member"
+		}
+		if (role == "owner" || role == "admin") && !canAssignAdmin {
+			role = "member"
+		}
+		quota := int64(source.TargetQuotaGB * 1024 * 1024 * 1024)
+		if quota == 0 {
+			quota = 16 * 1024 * 1024 * 1024
+		}
+		if quota < minImportQuotaByte {
+			quota = minImportQuotaByte
+		}
+		if quota > maxImportQuotaByte {
+			quota = maxImportQuotaByte
+		}
+		entry := normalizedMigrationBatchItem{
+			Email: item.Email, Password: item.Password, NotifyEmail: item.NotifyEmail,
+			TargetMode: mode, TargetName: strings.TrimSpace(source.TargetName), TargetRole: role, Quota: quota,
+			FolderFilter: batchFolder, DateFrom: batchFrom, DateTo: batchTo,
+		}
+		if entry.TargetName == "" {
+			local, _ := splitEmail(item.Email)
+			entry.TargetName = strings.ReplaceAll(local, ".", " ")
+			if entry.TargetName == "" {
+				entry.TargetName = "Migrated mailbox"
+			}
+		}
+		if len(source.FolderFilter) > 0 {
+			entry.FolderFilter, err = normalizeMigrationJSONObject(source.FolderFilter, "folder filter")
+			if err != nil {
+				return nil, fmt.Errorf("row %d: %s", index+1, err.Error())
+			}
+		}
+		if strings.TrimSpace(source.DateFrom) != "" {
+			entry.DateFrom, err = normalizeMigrationDate(source.DateFrom, "date from")
+			if err != nil {
+				return nil, fmt.Errorf("row %d: %s", index+1, err.Error())
+			}
+		}
+		if strings.TrimSpace(source.DateTo) != "" {
+			entry.DateTo, err = normalizeMigrationDateEnd(source.DateTo, "date to")
+			if err != nil {
+				return nil, fmt.Errorf("row %d: %s", index+1, err.Error())
+			}
+		}
+		if entry.DateFrom != nil && entry.DateTo != nil && entry.DateTo.Before(*entry.DateFrom) {
+			return nil, fmt.Errorf("row %d: the end date must be after the start date", index+1)
+		}
+		if mode == "existing" {
+			userID := strings.TrimSpace(source.TargetUserID)
+			targetEmail := strings.TrimSpace(source.TargetEmail)
+			if userID == "" && targetEmail == "" {
+				return nil, fmt.Errorf("row %d: choose an existing destination user", index+1)
+			}
+			if err := m.host.DB().QueryRow(ctx, `
+				SELECT id::text, email::text, name FROM users
+				WHERE tenant_id=$1 AND deleted_at IS NULL AND status='active'
+				  AND (($2 <> '' AND id::text=$2) OR ($2 = '' AND lower(email::text)=lower($3)))
+			`, tenantID, userID, targetEmail).Scan(&entry.TargetUserID, &entry.TargetEmail, &entry.TargetName); err != nil {
+				return nil, fmt.Errorf("row %d: choose an active destination user", index+1)
+			}
+		} else {
+			entry.TargetEmail = strings.TrimSpace(source.TargetEmail)
+			if entry.TargetEmail == "" {
+				entry.TargetEmail = item.Email
+			}
+			email, normalizeErr := normalizeMailImportEmail(entry.TargetEmail)
+			if normalizeErr != nil {
+				return nil, fmt.Errorf("row %d: enter a valid destination email", index+1)
+			}
+			_, domain := splitEmail(email)
+			if !m.host.DomainVerified(ctx, tenantID, domain) {
+				return nil, fmt.Errorf("row %d: destination domain %s is not verified", index+1, domain)
+			}
+			entry.TargetEmail = email
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 func normalizeMigrationRecipients(values []string) ([]string, error) {
@@ -327,7 +488,7 @@ func (m Module) AdminListBatches(w http.ResponseWriter, r *http.Request) {
 	args := []any{sess.TenantID}
 	if status != "" && status != "all" {
 		if status == "active" {
-			where += ` AND j.status IN ('validating','awaiting_mapping','queued','running')`
+			where += ` AND j.status IN ('validating','awaiting_mapping','queued','running','awaiting_completion','paused')`
 		} else {
 			args = append(args, status)
 			where += fmt.Sprintf(` AND j.status=$%d`, len(args))
@@ -386,10 +547,9 @@ func (m Module) AdminCreateBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "MIGRATION_SOURCE", err.Error())
 		return
 	}
-	items, err := normalizeMailImportItems(body.Items)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "IMPORT_ROW", err.Error())
-		return
+	skipVerify := false
+	if endpoint != nil {
+		skipVerify = migrationEndpointSkipVerify(endpoint.Settings)
 	}
 	options := mailImportRequestBody{Options: body.Options}.normalizedOptions()
 	optionsJSON, _ := json.Marshal(options)
@@ -408,13 +568,18 @@ func (m Module) AdminCreateBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "MIGRATION_CONFIG", err.Error())
 		return
 	}
-	dateTo, err := normalizeMigrationDate(body.DateTo, "date to")
+	dateTo, err := normalizeMigrationDateEnd(body.DateTo, "date to")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "MIGRATION_CONFIG", err.Error())
 		return
 	}
-	if dateFrom != nil && dateTo != nil && !dateTo.After(*dateFrom) {
+	if dateFrom != nil && dateTo != nil && dateTo.Before(*dateFrom) {
 		writeError(w, http.StatusBadRequest, "MIGRATION_CONFIG", "The end date must be after the start date")
+		return
+	}
+	items, err := m.normalizeMigrationBatchItems(r.Context(), sess.TenantID, r, body.Items, folderFilter, dateFrom, dateTo)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "IMPORT_ROW", err.Error())
 		return
 	}
 	scheduleMode, startAt, endAt, timezone, endMode, err := normalizeMigrationSchedule(
@@ -451,12 +616,12 @@ func (m Module) AdminCreateBatch(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO mail_import_jobs (id, tenant_id, created_by, created_by_user, protocol, host, port,
 		       security, status, options, total_items, batch_name, endpoint_id, migration_path,
 		       migration_type, configuration, schedule_mode, scheduled_start_at, scheduled_end_at,
-		       timezone, report_recipients, end_mode)
+		       timezone, report_recipients, end_mode, skip_verify)
 		VALUES ($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$8,'validating',$9::jsonb,$10,$11,NULLIF($12,''),
-		        $13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21)
+		        $13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21,$22)
 	`, jobID, sess.TenantID, sess.Name, sess.UserID, protocol, host, port, security,
 		string(optionsJSON), len(items), batchName, endpointID, path, migrationType,
-		string(configuration), scheduleMode, startAt, endAt, timezone, recipients, endMode); err != nil {
+		string(configuration), scheduleMode, startAt, endAt, timezone, recipients, endMode, skipVerify); err != nil {
 		writeError(w, http.StatusInternalServerError, "MIGRATION_BATCH", "Could not create the migration batch")
 		return
 	}
@@ -468,11 +633,13 @@ func (m Module) AdminCreateBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := tx.Exec(r.Context(), `
 			INSERT INTO mail_import_items (id, job_id, tenant_id, source_email, source_password,
-			       notify_email, status, folder_filter, date_from, date_to)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7::jsonb,$8,$9)
+			       notify_email, target_mode, target_user_id, target_email, target_name, target_role,
+			       target_quota_bytes, status, folder_filter, date_from, date_to)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid,$9,$10,$11,$12,'pending',$13::jsonb,$14,$15)
 			ON CONFLICT (job_id, source_email) DO NOTHING
 		`, newID("mimpi"), jobID, sess.TenantID, item.Email, sealed, item.NotifyEmail,
-			string(folderFilter), dateFrom, dateTo); err != nil {
+			item.TargetMode, item.TargetUserID, item.TargetEmail, item.TargetName, item.TargetRole,
+			item.Quota, string(item.FolderFilter), item.DateFrom, item.DateTo); err != nil {
 			writeError(w, http.StatusInternalServerError, "MIGRATION_BATCH", fmt.Sprintf("Could not queue row %d", index+1))
 			return
 		}
@@ -659,6 +826,10 @@ func (m Module) AdminStartBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "MIGRATION_STATE", "Map and validate at least one mailbox before starting")
 		return
 	}
+	if !m.migrationEndpointHasCapacity(r.Context(), batch.EndpointID, batch.ID) {
+		writeError(w, http.StatusConflict, "MIGRATION_CONCURRENCY", "This endpoint is already at its concurrency limit")
+		return
+	}
 	tag, err := m.host.DB().Exec(r.Context(), `
 		UPDATE mail_import_jobs
 		SET status='queued', started_by=$3, started_at=COALESCE(started_at,now()), updated_at=now()
@@ -669,10 +840,98 @@ func (m Module) AdminStartBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.startMailImportJob(batch.ID)
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "schedule", "Migration batch started manually", "Started by "+sess.Name)
 	m.host.AuditAdmin(r, "admin.migration_batch_started", batch.BatchName, "Started a migration batch", map[string]any{
 		"tenantId": sess.TenantID, "batchId": batch.ID,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "queued"})
+}
+
+func (m Module) AdminPauseBatch(w http.ResponseWriter, r *http.Request) {
+	sess, _ := m.host.Principal(r)
+	batch, err := m.migrationBatchByID(r.Context(), sess.TenantID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "MIGRATION_BATCH_NOT_FOUND", "Migration batch not found")
+		return
+	}
+	tag, err := m.host.DB().Exec(r.Context(), `
+		UPDATE mail_import_jobs SET status='paused', updated_at=now()
+		WHERE id=$1 AND tenant_id=$2 AND status IN ('queued','running')
+	`, batch.ID, sess.TenantID)
+	if err != nil || tag.RowsAffected() == 0 {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch cannot be paused")
+		return
+	}
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "pause", "Migration paused", "Stops after the current message")
+	m.host.AuditAdmin(r, "admin.migration_batch_paused", batch.BatchName, "Paused a migration batch", map[string]any{"tenantId": sess.TenantID, "batchId": batch.ID})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "paused"})
+}
+
+func (m Module) AdminResumeBatch(w http.ResponseWriter, r *http.Request) {
+	sess, _ := m.host.Principal(r)
+	batch, err := m.migrationBatchByID(r.Context(), sess.TenantID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "MIGRATION_BATCH_NOT_FOUND", "Migration batch not found")
+		return
+	}
+	var ready int
+	if err := m.host.DB().QueryRow(r.Context(), `
+		SELECT count(*) FROM mail_import_items WHERE job_id=$1 AND status IN ('ready','queued','running')
+	`, batch.ID).Scan(&ready); err != nil || ready == 0 {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch has no mailbox ready to resume")
+		return
+	}
+	if !m.migrationEndpointHasCapacity(r.Context(), batch.EndpointID, batch.ID) {
+		writeError(w, http.StatusConflict, "MIGRATION_CONCURRENCY", "This endpoint is already at its concurrency limit")
+		return
+	}
+	tag, err := m.host.DB().Exec(r.Context(), `
+		UPDATE mail_import_jobs SET status='queued', updated_at=now()
+		WHERE id=$1 AND tenant_id=$2 AND status='paused'
+	`, batch.ID, sess.TenantID)
+	if err != nil || tag.RowsAffected() == 0 {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch is not paused")
+		return
+	}
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "pause", "Migration resumed", "")
+	m.host.AuditAdmin(r, "admin.migration_batch_resumed", batch.BatchName, "Resumed a migration batch", map[string]any{"tenantId": sess.TenantID, "batchId": batch.ID})
+	m.startMailImportJob(batch.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "queued"})
+}
+
+func (m Module) AdminCompleteBatch(w http.ResponseWriter, r *http.Request) {
+	sess, _ := m.host.Principal(r)
+	batch, err := m.migrationBatchByID(r.Context(), sess.TenantID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "MIGRATION_BATCH_NOT_FOUND", "Migration batch not found")
+		return
+	}
+	if batch.Status != "awaiting_completion" {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch is not waiting for completion")
+		return
+	}
+	var active int
+	if err := m.host.DB().QueryRow(r.Context(), `
+		SELECT count(*) FROM mail_import_items
+		WHERE job_id=$1 AND status NOT IN ('completed','failed','skipped','auth_failed')
+	`, batch.ID).Scan(&active); err != nil || active > 0 {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "Wait for every mailbox to reach a terminal state")
+		return
+	}
+	tag, err := m.host.DB().Exec(r.Context(), `
+		UPDATE mail_import_jobs
+		SET status='completed', completed_by=$3, completed_at=now(), updated_at=now()
+		WHERE id=$1 AND tenant_id=$2 AND status='awaiting_completion'
+	`, batch.ID, sess.TenantID, sess.Name)
+	if err != nil || tag.RowsAffected() == 0 {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch cannot be completed")
+		return
+	}
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "complete", "Migration batch completed manually", "Completed by "+sess.Name)
+	m.host.AuditAdmin(r, "admin.migration_batch_completed", batch.BatchName, "Completed a migration batch", map[string]any{
+		"tenantId": sess.TenantID, "batchId": batch.ID,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "completed"})
 }
 
 func (m Module) AdminCancelBatch(w http.ResponseWriter, r *http.Request) {
@@ -680,12 +939,13 @@ func (m Module) AdminCancelBatch(w http.ResponseWriter, r *http.Request) {
 	tag, err := m.host.DB().Exec(r.Context(), `
 		UPDATE mail_import_jobs
 		SET status='cancelled', completed_by=$3, completed_at=now(), updated_at=now()
-		WHERE id=$1 AND tenant_id=$2 AND status IN ('validating','awaiting_mapping','scheduled','queued','running')
+		WHERE id=$1 AND tenant_id=$2 AND status IN ('validating','awaiting_mapping','scheduled','queued','running','awaiting_completion','paused')
 	`, r.PathValue("id"), sess.TenantID, sess.Name)
 	if err != nil || tag.RowsAffected() == 0 {
 		writeError(w, http.StatusConflict, "MIGRATION_STATE", "This migration batch cannot be cancelled")
 		return
 	}
+	m.mailImportEvent(r.Context(), r.PathValue("id"), "", "warn", "cancel", "Migration batch cancelled", "Cancelled by "+sess.Name)
 	m.host.AuditAdmin(r, "admin.migration_batch_cancelled", r.PathValue("id"), "Cancelled a migration batch", map[string]any{
 		"tenantId": sess.TenantID, "batchId": r.PathValue("id"),
 	})
@@ -699,8 +959,8 @@ func (m Module) AdminRetryFailedBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "MIGRATION_BATCH_NOT_FOUND", "Migration batch not found")
 		return
 	}
-	if batch.Status != "failed" && batch.Status != "cancelled" {
-		writeError(w, http.StatusConflict, "MIGRATION_STATE", "Only failed or cancelled batches can retry failed mailboxes")
+	if batch.Status != "failed" && batch.Status != "cancelled" && batch.Status != "awaiting_completion" && batch.Status != "completed" {
+		writeError(w, http.StatusConflict, "MIGRATION_STATE", "Only failed, cancelled, completed or awaiting-completion batches can retry failed mailboxes")
 		return
 	}
 	tx, err := m.host.DB().Begin(r.Context())
@@ -731,7 +991,7 @@ func (m Module) AdminRetryFailedBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := tx.Exec(r.Context(), `
 		UPDATE mail_import_jobs
-		SET status=$2, failed_items=0, last_error='', completed_at=NULL, completed_by='', updated_at=now()
+		SET status=$2, failed_items=0, last_error='', completed_at=NULL, completed_by='', last_report_sent_at=NULL, last_report_attempt_at=NULL, last_report_error='', report_attempts=0, updated_at=now()
 		WHERE id=$1
 	`, batch.ID, status); err != nil {
 		writeError(w, http.StatusInternalServerError, "MIGRATION_BATCH", "Could not retry the migration batch")
@@ -742,6 +1002,7 @@ func (m Module) AdminRetryFailedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.startMailImportJob(batch.ID)
+	m.mailImportEvent(r.Context(), batch.ID, "", "info", "retry", "Failed mailboxes queued for retry", "Retried by "+sess.Name)
 	m.host.AuditAdmin(r, "admin.migration_batch_retried", batch.BatchName, "Retried failed mailboxes", map[string]any{
 		"tenantId": sess.TenantID, "batchId": batch.ID,
 	})

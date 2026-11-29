@@ -356,7 +356,7 @@ async function logout() {
 /* ------------------------------------------------------------
    Navigation / route
 ------------------------------------------------------------ */
-const views = new Set(["overview", "users", "user-detail", "import-users", "import-mailboxes", "groups", "team-inboxes", "org-units", "domains", "roles", "provisioning", "policies", "addons", "storage", "ai", "quarantine", "audit", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup", "tenants", "settings"]);
+const views = new Set(["overview", "users", "user-detail", "import-users", "import-mailboxes", "groups", "team-inboxes", "org-units", "domains", "migration", "roles", "provisioning", "policies", "addons", "storage", "ai", "quarantine", "audit", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup", "tenants", "settings"]);
 const paidViews = new Set(["team-inboxes", "provisioning", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup"]);
 const enterpriseViewTitles = { "team-inboxes": "Team inboxes", provisioning: "Provisioning", ai: "AI assistant", compliance: "Compliance", integrations: "Integrations", "enterprise-features": "Enterprise features", analytics: "Usage analytics", crm: "CRM sync", workspace: "Workspace features", mcp: "MCP governance", identity: "Identity & SSO", "support-ops": "Support operations", backup: "Backup & restore" };
 
@@ -368,12 +368,13 @@ function route() {
   let routeParam = "";
   if (view === "users" && parts[1] === "import") view = "import-users";
   else if (view === "users" && parts[1]) { view = "user-detail"; routeParam = parts[1]; }
-  else if (view === "mailboxes" && parts[1] === "import") view = "import-mailboxes";
+  else if (view === "mailboxes" && parts[1] === "import") view = "migration";
+  else if (view === "import-mailboxes") view = "migration";
   else if (view === "workspace" && parts[1]) state.workspaceTab = parts[1];
   else if (view === "identity" && parts[1]) state.identityTab = parts[1];
   state.routeParam = routeParam;
   state.view = views.has(view) ? view : "overview";
-  const required = { overview: "tenant.read", users: "users.read", "user-detail": "users.read", "import-users": "users.create", "import-mailboxes": "users.create", groups: "groups.read", "team-inboxes": "groups.read", "org-units": "orgunits.read", domains: "domains.read", roles: "roles.read", provisioning: "roles.manage", policies: "policies.read", addons: "policies.read", storage: "policies.read", ai: "policies.read", quarantine: "users.security", audit: "audit.read", compliance: "legal.read", integrations: "siem.read", analytics: "analytics.read", crm: "crm.read", workspace: "groups.read", mcp: "policies.read", identity: "policies.read", "support-ops": "tenant.read", backup: "tenant.read", tenants: "system.tenants.manage", settings: "tenant.read" }[state.view];
+  const required = { overview: "tenant.read", users: "users.read", "user-detail": "users.read", "import-users": "users.create", "import-mailboxes": "users.create", groups: "groups.read", "team-inboxes": "groups.read", "org-units": "orgunits.read", domains: "domains.read", migration: "users.read", roles: "roles.read", provisioning: "roles.manage", policies: "policies.read", addons: "policies.read", storage: "policies.read", ai: "policies.read", quarantine: "users.security", audit: "audit.read", compliance: "legal.read", integrations: "siem.read", analytics: "analytics.read", crm: "crm.read", workspace: "groups.read", mcp: "policies.read", identity: "policies.read", "support-ops": "tenant.read", backup: "tenant.read", tenants: "system.tenants.manage", settings: "tenant.read" }[state.view];
   if (required && !can(required)) { state.view = "overview"; location.hash = "#/overview"; return; }
   if (!state.enterprise && paidViews.has(state.view)) {
     if (state.enterprisePrompts && state.view !== "enterprise-features") renderEnterprisePreview(state.view);
@@ -389,6 +390,7 @@ function route() {
     case "user-detail": renderUserPage(state.routeParam); break;
     case "import-users": renderImportUsers(); break;
     case "import-mailboxes": renderImportMailboxes(); break;
+    case "migration": renderMigration(); break;
     case "groups": renderGroups(); break;
     case "team-inboxes": renderTeamInboxes(); break;
     case "org-units": renderOrgUnits(); break;
@@ -3528,7 +3530,7 @@ const ENTERPRISE_GROUPS = [
 
 const ENTERPRISE_MANAGEMENT = {
   shared_inbox: { view: "team-inboxes", label: "Team inboxes" },
-  migration: { view: "import-mailboxes", label: "Mail migration" },
+  migration: { view: "migration", label: "Mail migration" },
   scim: { view: "provisioning", label: "SCIM tokens" },
   dlp_advanced: { view: "policies", label: "DLP rules" },
   ediscovery: { view: "compliance", label: "eDiscovery" },
@@ -3573,7 +3575,7 @@ function enterpriseFeatureCard(item) {
   const management = ENTERPRISE_MANAGEMENT[item.feature];
   const entitled = enterpriseEntitled(item.feature);
   const href = management ? `#/${management.view}${management.tab ? "/" + management.tab : ""}` : "#/enterprise-features";
-  const communityManagement = management?.view === "import-mailboxes";
+  const communityManagement = management?.view === "migration" || management?.view === "import-mailboxes";
   const directPreview = community && management && !paidViews.has(management.view) && !communityManagement;
   const manage = management
     ? directPreview
@@ -4229,7 +4231,7 @@ document.addEventListener("click", async (event) => {
     if (action === "new-user") return openNewUserModal();
     if (action === "import-users") { location.hash = "#/users/import"; return; }
     if (action === "import-mailboxes") {
-      location.hash = "#/mailboxes/import";
+      location.hash = "#/migration";
       return;
     }
     if (action === "back-users") { location.hash = "#/users"; return; }

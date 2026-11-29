@@ -764,6 +764,10 @@ func (h enterpriseHost) SendMigrationNotice(ctx context.Context, tenantID, prefe
 	return h.server.sendMigrationNotice(ctx, tenantID, preferredUserID, to, name, mailbox, password)
 }
 
+func (h enterpriseHost) DomainVerified(ctx context.Context, tenantID, domain string) bool {
+	return h.server.adminDomainVerified(ctx, tenantID, domain)
+}
+
 func (h enterpriseHost) ImportScan(ctx context.Context, data []byte) (bool, error) {
 	cfg := h.server.cfg
 	if !cfg.ImportScan || strings.TrimSpace(cfg.ClamAVAddr) == "" {

@@ -31,10 +31,15 @@ func (s *Server) registerMigrationRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /migration/batches", s.adminRequirePermission("users.read", module.AdminListBatches))
 	mux.HandleFunc("POST /migration/batches", s.adminRequirePermission("users.create", module.AdminCreateBatch))
+	mux.HandleFunc("POST /migration/batches/validate-csv", s.adminRequirePermission("users.create", module.AdminValidateMigrationCSV))
+	mux.HandleFunc("GET /migration/batches/export.csv", s.adminRequirePermission("users.read", module.AdminExportMigrationCSV))
 	mux.HandleFunc("GET /migration/batches/{id}", s.adminRequirePermission("users.read", module.AdminGetBatch))
 	mux.HandleFunc("PATCH /migration/batches/{id}", s.adminRequirePermission("users.update", module.AdminUpdateBatch))
 	mux.HandleFunc("POST /migration/batches/{id}/start", s.adminRequirePermission("users.update", module.AdminStartBatch))
 	mux.HandleFunc("POST /migration/batches/{id}/cancel", s.adminRequirePermission("users.update", module.AdminCancelBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/complete", s.adminRequirePermission("users.update", module.AdminCompleteBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/pause", s.adminRequirePermission("users.update", module.AdminPauseBatch))
+	mux.HandleFunc("POST /migration/batches/{id}/resume", s.adminRequirePermission("users.update", module.AdminResumeBatch))
 	mux.HandleFunc("POST /migration/batches/{id}/retry-failed", s.adminRequirePermission("users.update", module.AdminRetryFailedBatch))
 	mux.HandleFunc("GET /migration/batches/{id}/report", s.adminRequirePermission("users.read", module.AdminBatchReport))
 }
@@ -47,4 +52,5 @@ func (s *Server) startMigrationWorker(ctx context.Context) {
 	}
 	module := migration.New(enterpriseHost{server: s})
 	go module.RunRecovery(ctx)
+	go module.RunScheduler(ctx)
 }

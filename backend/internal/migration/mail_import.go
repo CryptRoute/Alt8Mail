@@ -29,6 +29,7 @@ const (
 )
 
 var errMailImportCancelled = fmt.Errorf("mail import cancelled")
+var errMailImportPaused = fmt.Errorf("mail import paused")
 var errMailImportMessageTooLarge = fmt.Errorf("message exceeds the import size limit")
 
 type mailImportItemInput struct {
@@ -81,6 +82,7 @@ type mailImportJobRecord struct {
 	LastError   string
 	CreatedAt   time.Time
 	CompletedAt *time.Time
+	SkipVerify  bool
 }
 
 func pickImportBool(primary, legacy *bool, fallback bool) bool {
@@ -319,7 +321,7 @@ func (m Module) adminMailImportJobs(w http.ResponseWriter, r *http.Request) {
 	sess, _ := m.host.Principal(r)
 	rows, err := m.host.DB().Query(r.Context(), `
 		SELECT id, tenant_id::text, created_by, COALESCE(created_by_user::text,''), protocol, host, port, security, status,
-		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at
+		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at, skip_verify
 		FROM mail_import_jobs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 40
 	`, sess.TenantID)
 	if err != nil {
@@ -521,7 +523,7 @@ func (m Module) adminMailImportCancel(w http.ResponseWriter, r *http.Request) {
 	sess, _ := m.host.Principal(r)
 	result, err := m.host.DB().Exec(r.Context(), `
 		UPDATE mail_import_jobs SET status='cancelled', completed_at=now(), updated_at=now()
-		WHERE id=$1 AND tenant_id=$2 AND status IN ('validating','awaiting_mapping','queued','running')
+		WHERE id=$1 AND tenant_id=$2 AND status IN ('validating','awaiting_mapping','scheduled','queued','running','awaiting_completion','paused')
 	`, r.PathValue("id"), sess.TenantID)
 	if err != nil || result.RowsAffected() == 0 {
 		writeError(w, http.StatusConflict, "IMPORT_STATE", "This migration cannot be cancelled")
@@ -537,7 +539,7 @@ func scanMailImportJob(rows interface{ Scan(...any) error }) (mailImportJobRecor
 	var completed *time.Time
 	if err := rows.Scan(&job.ID, &job.TenantID, &job.CreatedBy, &job.CreatedByID, &job.Protocol, &job.Host, &job.Port,
 		&job.Security, &job.Status, &options, &job.Total, &job.Validated, &job.Completed, &job.Failed,
-		&job.Messages, &job.Current, &job.LastError, &job.CreatedAt, &completed); err != nil {
+		&job.Messages, &job.Current, &job.LastError, &job.CreatedAt, &completed, &job.SkipVerify); err != nil {
 		return job, false
 	}
 	job.Options = map[string]any{}
@@ -549,7 +551,7 @@ func scanMailImportJob(rows interface{ Scan(...any) error }) (mailImportJobRecor
 func (m Module) mailImportJob(ctx context.Context, id, tenantID string) (mailImportJobRecord, error) {
 	job, ok := scanMailImportJob(m.host.DB().QueryRow(ctx, `
 		SELECT id, tenant_id::text, created_by, COALESCE(created_by_user::text,''), protocol, host, port, security, status,
-		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at
+		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at, skip_verify
 		FROM mail_import_jobs WHERE id=$1 AND tenant_id=$2
 	`, id, tenantID))
 	if !ok {
@@ -596,6 +598,27 @@ func (m Module) startMailImportJob(jobID string) {
 			delete(m.activeImports, key)
 			m.importMu.Unlock()
 		}()
+		// The admin process starts a job immediately while the core process
+		// recovers it on its own schedule. A session advisory lock makes the
+		// job single-owner across processes; losing the race is harmless
+		// because the winning process runs the same job.
+		lockCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		conn, err := m.host.DB().Acquire(lockCtx)
+		cancel()
+		if err != nil {
+			return
+		}
+		defer conn.Release()
+		lockKey := "a8m-mail-import:" + jobID
+		var locked bool
+		if err := conn.QueryRow(context.Background(), `SELECT pg_try_advisory_lock(hashtext($1))`, lockKey).Scan(&locked); err != nil || !locked {
+			return
+		}
+		defer func() {
+			unlockCtx, unlockCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer unlockCancel()
+			_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext($1))`, lockKey)
+		}()
 		m.runMailImportJob(jobID)
 	}()
 }
@@ -606,7 +629,7 @@ func (m Module) runMailImportJob(jobID string) {
 	var job mailImportJobRecord
 	job, ok := scanMailImportJob(m.host.DB().QueryRow(ctx, `
 		SELECT id, tenant_id::text, created_by, COALESCE(created_by_user::text,''), protocol, host, port, security, status,
-		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at
+		       options, total_items, validated_items, completed_items, failed_items, imported_messages, current_item, last_error, created_at, completed_at, skip_verify
 		FROM mail_import_jobs WHERE id=$1
 	`, jobID))
 	if !ok {
@@ -644,6 +667,9 @@ func (m Module) validateMailImportJob(ctx context.Context, job mailImportJobReco
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return
 		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return
+		}
 		password, err := m.host.OpenSecret(item.password)
 		if err != nil {
 			_, _ = m.host.DB().Exec(ctx, `UPDATE mail_import_items SET status='auth_failed', auth_error=$2, updated_at=now() WHERE id=$1`, item.id, "Stored credential could not be read")
@@ -663,6 +689,9 @@ func (m Module) validateMailImportJob(ctx context.Context, job mailImportJobReco
 	var validated, failed int
 	_ = m.host.DB().QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='ready'), count(*) FILTER (WHERE status='auth_failed') FROM mail_import_items WHERE job_id=$1`, job.ID).Scan(&validated, &failed)
 	if m.mailImportStatus(ctx, job.ID) == "cancelled" {
+		return
+	}
+	if m.mailImportPaused(ctx, job.ID) {
 		return
 	}
 	status := "awaiting_mapping"
@@ -686,7 +715,7 @@ func (m Module) validateMailImportJob(ctx context.Context, job mailImportJobReco
 func (m Module) validateSourceLogin(job mailImportJobRecord, email, password string) error {
 	switch job.Protocol {
 	case "pop3":
-		return validatePOP3Login(job.Host, job.Port, job.Security, email, password)
+		return validatePOP3Login(job.Host, job.Port, job.Security, email, password, job.SkipVerify)
 	case "gmail", "graph":
 		token, err := m.importOAuthAccessToken(context.Background(), job.Protocol, password)
 		if err != nil {
@@ -701,7 +730,7 @@ func (m Module) validateSourceLogin(job mailImportJobRecord, email, password str
 		}
 		return nil
 	}
-	conn, err := dialExternalIMAP(job.Host, job.Port, job.Security)
+	conn, err := dialExternalIMAP(job.Host, job.Port, job.Security, job.SkipVerify)
 	if err != nil {
 		return err
 	}
@@ -715,7 +744,8 @@ func (m Module) importMailImportJob(ctx context.Context, job mailImportJobRecord
 	_, _ = m.host.DB().Exec(ctx, `UPDATE mail_import_jobs SET status='running', started_at=COALESCE(started_at,now()), updated_at=now() WHERE id=$1`, job.ID)
 	rows, err := m.host.DB().Query(ctx, `
 		SELECT id, source_email::text, source_password, notify_email::text, target_mode,
-		       COALESCE(target_user_id::text,''), target_email::text, target_name, target_role, target_quota_bytes, cursor
+		       COALESCE(target_user_id::text,''), target_email::text, target_name, target_role,
+		       target_quota_bytes, cursor, folder_filter, date_from, date_to
 		FROM mail_import_items WHERE job_id=$1 AND status IN ('queued','running','ready')
 		ORDER BY created_at, id
 	`, job.ID)
@@ -727,12 +757,15 @@ func (m Module) importMailImportJob(ctx context.Context, job mailImportJobRecord
 	type importItem struct {
 		ID, SourceEmail, Password, NotifyEmail, Mode, TargetUserID, TargetEmail, TargetName, Role, Cursor string
 		Quota                                                                                             int64
+		FolderFilter                                                                                      []byte
+		DateFrom, DateTo                                                                                  *time.Time
 	}
 	items := []importItem{}
 	for rows.Next() {
 		var item importItem
 		if rows.Scan(&item.ID, &item.SourceEmail, &item.Password, &item.NotifyEmail, &item.Mode, &item.TargetUserID,
-			&item.TargetEmail, &item.TargetName, &item.Role, &item.Quota, &item.Cursor) == nil {
+			&item.TargetEmail, &item.TargetName, &item.Role, &item.Quota, &item.Cursor,
+			&item.FolderFilter, &item.DateFrom, &item.DateTo) == nil {
 			items = append(items, item)
 		}
 	}
@@ -741,26 +774,41 @@ func (m Module) importMailImportJob(ctx context.Context, job mailImportJobRecord
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return
 		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return
+		}
 		m.runMailImportItem(ctx, job, item.ID, item.SourceEmail, item.Password, item.NotifyEmail, item.Mode,
-			item.TargetUserID, item.TargetEmail, item.TargetName, item.Role, item.Quota, item.Cursor)
+			item.TargetUserID, item.TargetEmail, item.TargetName, item.Role, item.Quota, item.Cursor,
+			parseMigrationFolderFilter(item.FolderFilter), item.DateFrom, item.DateTo)
 	}
 	var completed, failed int
 	var messages int64
 	_ = m.host.DB().QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='failed'),
+		SELECT count(*) FILTER (WHERE status='completed'),
+		       count(*) FILTER (WHERE status IN ('failed','auth_failed')),
 		       COALESCE(sum(imported_messages),0) FROM mail_import_items WHERE job_id=$1
 	`, job.ID).Scan(&completed, &failed, &messages)
 	if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 		return
 	}
+	if m.mailImportPaused(ctx, job.ID) {
+		return
+	}
 	status := "completed"
 	if completed == 0 {
 		status = "failed"
+	} else {
+		var endMode string
+		_ = m.host.DB().QueryRow(ctx, `SELECT end_mode FROM mail_import_jobs WHERE id=$1`, job.ID).Scan(&endMode)
+		if endMode == "manual" {
+			status = "awaiting_completion"
+		}
 	}
 	_, _ = m.host.DB().Exec(ctx, `
 		UPDATE mail_import_jobs SET status=$2, completed_items=$3, failed_items=$4, imported_messages=$5,
 		       current_item='', last_error=CASE WHEN $2='failed' THEN 'No mailbox could be imported' ELSE '' END,
-		       completed_at=now(), updated_at=now() WHERE id=$1
+		       completed_at=CASE WHEN $2 IN ('completed','failed') THEN now() ELSE NULL END, updated_at=now()
+		WHERE id=$1
 	`, job.ID, status, completed, failed, messages)
 	level := "info"
 	if failed > 0 {
@@ -768,6 +816,10 @@ func (m Module) importMailImportJob(ctx context.Context, job mailImportJobRecord
 	}
 	m.mailImportEvent(ctx, job.ID, "", level, "import",
 		fmt.Sprintf("Import finished: %d completed, %d failed, %d messages", completed, failed, messages), "")
+}
+
+func (m Module) mailImportPaused(ctx context.Context, jobID string) bool {
+	return m.mailImportStatus(ctx, jobID) == "paused"
 }
 
 func (m Module) mailImportStatus(ctx context.Context, jobID string) string {
@@ -812,7 +864,7 @@ func (m Module) saveImportItemDestination(ctx context.Context, itemID, userID, e
 	return err
 }
 
-func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, itemID, sourceEmail, sealedPassword, notify, mode, targetUserID, targetEmail, targetName, role string, quota int64, cursorJSON string) {
+func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, itemID, sourceEmail, sealedPassword, notify, mode, targetUserID, targetEmail, targetName, role string, quota int64, cursorJSON string, folderFilter migrationFolderFilter, dateFrom, dateTo *time.Time) {
 	update := func(status, errText string) {
 		_, _ = m.host.DB().Exec(ctx, `UPDATE mail_import_items SET status=$2, error=$3, updated_at=now(), completed_at=CASE WHEN $2 IN ('completed','failed','skipped') THEN now() ELSE completed_at END WHERE id=$1`, itemID, status, truncate(errText, 500))
 	}
@@ -897,14 +949,19 @@ func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, 
 		var imported, total int64
 		var providerErr error
 		if job.Protocol == "gmail" {
-			imported, total, providerErr = m.importGmailMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID)
+			imported, total, providerErr = m.importGmailMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID, folderFilter, dateFrom, dateTo)
 		} else {
-			imported, total, providerErr = m.importGraphMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID)
+			imported, total, providerErr = m.importGraphMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID, folderFilter, dateFrom, dateTo)
 		}
 		if providerErr != nil {
 			if providerErr == errMailImportCancelled {
 				update("skipped", "Cancelled")
 				m.mailImportEvent(ctx, job.ID, itemID, "warn", "import", "Import cancelled", "")
+				return
+			}
+			if providerErr == errMailImportPaused {
+				update("queued", "Paused")
+				m.mailImportEvent(ctx, job.ID, itemID, "info", "import", "Import paused", "")
 				return
 			}
 			update("failed", providerErr.Error())
@@ -915,11 +972,16 @@ func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, 
 		m.mailImportEvent(ctx, job.ID, itemID, "info", job.Protocol, "Native mailbox import finished",
 			fmt.Sprintf("%d / %d messages", imported, total))
 	} else if job.Protocol == "pop3" {
-		imported, total, err := m.importPOP3Mailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID)
+		imported, total, err := m.importPOP3Mailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID, folderFilter, dateFrom, dateTo)
 		if err != nil {
 			if err == errMailImportCancelled {
 				update("skipped", "Cancelled")
 				m.mailImportEvent(ctx, job.ID, itemID, "warn", "import", "Import cancelled", "")
+				return
+			}
+			if err == errMailImportPaused {
+				update("queued", "Paused")
+				m.mailImportEvent(ctx, job.ID, itemID, "info", "import", "Import paused", "")
 				return
 			}
 			update("failed", err.Error())
@@ -930,11 +992,16 @@ func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, 
 		m.mailImportEvent(ctx, job.ID, itemID, "info", "pop3", "POP3 mailbox import finished",
 			fmt.Sprintf("%d / %d messages", imported, total))
 	} else {
-		imported, total, err := m.importIMAPMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID)
+		imported, total, err := m.importIMAPMailbox(ctx, job, sourceEmail, password, targetEmail, cursorJSON, itemID, folderFilter, dateFrom, dateTo)
 		if err != nil {
 			if err == errMailImportCancelled {
 				update("skipped", "Cancelled")
 				m.mailImportEvent(ctx, job.ID, itemID, "warn", "import", "Import cancelled", "")
+				return
+			}
+			if err == errMailImportPaused {
+				update("queued", "Paused")
+				m.mailImportEvent(ctx, job.ID, itemID, "info", "import", "Import paused", "")
 				return
 			}
 			update("failed", err.Error())
@@ -969,8 +1036,8 @@ func (m Module) runMailImportItem(ctx context.Context, job mailImportJobRecord, 
 	m.mailImportEvent(ctx, job.ID, itemID, level, "item", "Mailbox import completed", emailError)
 }
 
-func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, password, targetEmail, cursorJSON, itemID string) (int64, int64, error) {
-	source, err := dialExternalIMAP(job.Host, job.Port, job.Security)
+func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, password, targetEmail, cursorJSON, itemID string, folderFilter migrationFolderFilter, dateFrom, dateTo *time.Time) (int64, int64, error) {
+	source, err := dialExternalIMAP(job.Host, job.Port, job.Security, job.SkipVerify)
 	if err != nil {
 		m.mailImportEvent(ctx, job.ID, itemID, "error", "source", "Could not connect to the source IMAP server", err.Error())
 		return 0, 0, err
@@ -1008,8 +1075,11 @@ func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, 
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return imported, total, errMailImportCancelled
 		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return imported, total, errMailImportPaused
+		}
 		targetFolder, include := importFolderTarget(sourceFolder, job.Options)
-		if !include {
+		if !include || !folderFilter.allows(sourceFolder, targetFolder) {
 			continue
 		}
 		if _, err := source.Select(sourceFolder, true); err != nil {
@@ -1018,6 +1088,7 @@ func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, 
 		}
 		total += int64(source.Mailbox().Messages)
 		criteria := imap.NewSearchCriteria()
+		criteria.Since, criteria.Before = imapDateBounds(dateFrom, dateTo)
 		uids, err := source.UidSearch(criteria)
 		if err != nil {
 			m.mailImportEvent(ctx, job.ID, itemID, "warn", "source", "Could not list messages in source folder "+sourceFolder, err.Error())
@@ -1045,6 +1116,9 @@ func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, 
 			if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 				return imported, total, errMailImportCancelled
 			}
+			if m.mailImportPaused(ctx, job.ID) {
+				return imported, total, errMailImportPaused
+			}
 			end := start + mailImportBatchSize
 			if end > len(uids) {
 				end = len(uids)
@@ -1069,12 +1143,18 @@ func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, 
 					lastUID = int64(message.Uid)
 					continue
 				}
+				if !migrationDateInRange(message.InternalDate, dateFrom, dateTo) {
+					lastUID = int64(message.Uid)
+					continue
+				}
 				body := message.GetBody(section)
 				if body == nil {
 					continue
 				}
 				raw, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
 				if err != nil || int64(len(raw)) > maxBytes {
+					m.mailImportEvent(ctx, job.ID, itemID, "warn", "source", "Skipped an oversized message", sourceFolder)
+					lastUID = int64(message.Uid)
 					continue
 				}
 				quarantine, err := m.scanImportedMessage(ctx, target, raw, message.Flags,
@@ -1116,8 +1196,8 @@ func (m Module) importIMAPMailbox(ctx context.Context, job mailImportJobRecord, 
 	return imported, total, nil
 }
 
-func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, password, targetEmail, cursorJSON, itemID string) (int64, int64, error) {
-	source, err := dialPOP3(job.Host, job.Port, job.Security)
+func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, sourceEmail, password, targetEmail, cursorJSON, itemID string, folderFilter migrationFolderFilter, dateFrom, dateTo *time.Time) (int64, int64, error) {
+	source, err := dialPOP3(job.Host, job.Port, job.Security, job.SkipVerify)
 	if err != nil {
 		m.mailImportEvent(ctx, job.ID, itemID, "error", "source", "Could not connect to the source POP3 server", err.Error())
 		return 0, 0, err
@@ -1133,6 +1213,9 @@ func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, 
 		return 0, 0, err
 	}
 	defer target.Logout()
+	if !folderFilter.allows("INBOX", "INBOX") {
+		return 0, 0, nil
+	}
 	indexes, err := source.list()
 	if err != nil {
 		m.mailImportEvent(ctx, job.ID, itemID, "error", "source", "Could not list POP3 messages", err.Error())
@@ -1161,8 +1244,12 @@ func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, 
 		if m.mailImportStatus(ctx, job.ID) == "cancelled" {
 			return imported, int64(len(indexes)), errMailImportCancelled
 		}
+		if m.mailImportPaused(ctx, job.ID) {
+			return imported, int64(len(indexes)), errMailImportPaused
+		}
 		raw, err := source.retrieve(index, maxBytes)
 		if err == errMailImportMessageTooLarge {
+			m.mailImportEvent(ctx, job.ID, itemID, "warn", "pop3", "Skipped an oversized message", fmt.Sprintf("index %d", index))
 			last = int64(index)
 			cursor["pop3Index"] = last
 			m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
@@ -1178,12 +1265,22 @@ func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, 
 			m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
 			continue
 		}
+		received := rawMessageDate(raw)
+		if received.IsZero() {
+			received = time.Now()
+		}
+		if !migrationDateInRange(received, dateFrom, dateTo) {
+			last = int64(index)
+			cursor["pop3Index"] = last
+			m.persistImportCursor(ctx, itemID, job.ID, sourceEmail, cursor, imported)
+			continue
+		}
 		messageID := rawMessageID(raw)
 		if messageID != "" && existing[messageID] {
 			last = int64(index)
 			continue
 		}
-		quarantine, scanErr := m.scanImportedMessage(ctx, target, raw, nil, time.Now(), sourceEmail, messageID)
+		quarantine, scanErr := m.scanImportedMessage(ctx, target, raw, nil, received, sourceEmail, messageID)
 		if scanErr != nil {
 			return imported, int64(len(indexes)), scanErr
 		}
@@ -1192,7 +1289,7 @@ func (m Module) importPOP3Mailbox(ctx context.Context, job mailImportJobRecord, 
 			if messageID != "" {
 				existing[messageID] = true
 			}
-		} else if err := target.Append("INBOX", nil, time.Now(), bytes.NewReader(raw)); err != nil {
+		} else if err := target.Append("INBOX", nil, received, bytes.NewReader(raw)); err != nil {
 			m.mailImportEvent(ctx, job.ID, itemID, "warn", "target", "Could not append a POP3 message to INBOX", err.Error())
 		} else {
 			imported++
@@ -1242,9 +1339,9 @@ func (m Module) persistImportCursor(ctx context.Context, itemID, jobID, sourceEm
 	`, jobID, sourceEmail)
 }
 
-func dialExternalIMAP(host string, port int, security string) (*imapclient.Client, error) {
+func dialExternalIMAP(host string, port int, security string, skipVerify bool) (*imapclient.Client, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(port))
-	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: skipVerify} // #nosec G402 -- explicit endpoint setting with admin warning
 	if security == "ssl" {
 		return imapclient.DialTLS(address, tlsConfig)
 	}
