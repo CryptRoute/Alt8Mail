@@ -24,7 +24,10 @@ func TestNormalizeGroupSettingsValues(t *testing.T) {
 	if value, ok := normalizeGroupType(" Security "); !ok || value != "security" {
 		t.Fatalf("type = %q ok=%v", value, ok)
 	}
-	if _, ok := normalizeGroupType("dynamic"); ok {
+	if value, ok := normalizeGroupType("dynamic"); !ok || value != "dynamic" {
+		t.Fatalf("dynamic type = %q ok=%v", value, ok)
+	}
+	if _, ok := normalizeGroupType("mailbox"); ok {
 		t.Fatal("unsupported type was accepted")
 	}
 	if value, ok := normalizeGroupPrivacy("PUBLIC"); !ok || value != "public" {

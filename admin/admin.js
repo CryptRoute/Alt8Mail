@@ -1118,12 +1118,12 @@ async function renderGroups() {
     state.groups = Array.isArray(data.groups) ? data.groups : [];
     state.groupFilter = state.groupFilter || { q: "", type: "", status: "" };
     $("#viewRoot").innerHTML = `
-      <div class="view-head"><div><h1>Groups</h1><p>Distribution, security and shared-mailbox groups for ${esc(state.activeTenant.name)}.</p></div>${can("groups.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-group">${icon("plus")}Create group</button></div>` : ""}</div>
+      <div class="view-head"><div><h1>Groups</h1><p>Distribution, dynamic, security and shared-mailbox groups for ${esc(state.activeTenant.name)}.</p></div>${can("groups.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-group">${icon("plus")}Create group</button></div>` : ""}</div>
       <div class="group-toolbar">
         <input class="input" id="groupSearch" type="search" placeholder="Search groups" aria-label="Search groups" value="${esc(state.groupFilter.q || "")}">
         <select class="input" id="groupTypeFilter" aria-label="Filter by type">
           <option value="">All types</option>
-          ${[["distribution", "Distribution"], ["security", "Mail-enabled security"], ["shared", "Shared mailbox"]].map(([value, label]) => `<option value="${value}" ${state.groupFilter.type === value ? "selected" : ""}>${label}</option>`).join("")}
+          ${[["distribution", "Distribution"], ["dynamic", "Dynamic distribution"], ["security", "Mail-enabled security"], ["shared", "Shared mailbox"]].map(([value, label]) => `<option value="${value}" ${state.groupFilter.type === value ? "selected" : ""}>${label}</option>`).join("")}
         </select>
         <select class="input" id="groupStatusFilter" aria-label="Filter by status">
           <option value="">All statuses</option>
@@ -1171,14 +1171,172 @@ function renderGroupRows() {
   }
   rows.innerHTML = groups.map((group) => `<tr class="clickable" data-group-id="${esc(group.id)}">
     <td><div class="group-table-name"><span class="entity-icon">${icon("group")}</span><div><b>${esc(group.name)}</b><small>${esc(group.email)}</small></div></div></td>
-    <td>${esc(group.type === "security" ? "Mail-enabled security" : group.type === "shared" ? "Shared mailbox" : "Distribution")}</td>
+    <td>${esc(groupTypeLabel(group.type))}</td>
     <td>${esc(group.privacy === "public" ? "Public" : "Private")}</td>
     <td>${Number(group.owners || 0)}</td>
-    <td>${Number(group.members || 0)}${Number(group.nested || 0) ? `<small class="cell-sub">+${Number(group.nested)} nested group${Number(group.nested) === 1 ? "" : "s"}</small>` : ""}</td>
+    <td>${group.type === "dynamic" ? `<span class="muted">Dynamic</span><small class="cell-sub">computed</small>` : `${Number(group.members || 0)}${Number(group.nested || 0) ? `<small class="cell-sub">+${Number(group.nested)} nested group${Number(group.nested) === 1 ? "" : "s"}</small>` : ""}`}</td>
     <td>${badge(group.status)}</td>
     <td>${esc(formatDate(group.createdAt))}</td>
   </tr>`).join("");
   $$("[data-group-id]").forEach((card) => card.addEventListener("click", () => openGroupDrawer(card.dataset.groupId)));
+}
+
+const GROUP_DYNAMIC_FIELDS = [
+  { value: "department", label: "Department", kind: "text", placeholder: "Sales", operators: [["equals", "is"], ["notEquals", "is not"], ["contains", "contains"], ["startsWith", "starts with"]] },
+  { value: "title", label: "Job title", kind: "text", placeholder: "Account manager", operators: [["equals", "is"], ["notEquals", "is not"], ["contains", "contains"], ["startsWith", "starts with"]] },
+  { value: "employeeId", label: "Employee ID", kind: "text", placeholder: "EMP-1042", operators: [["equals", "is"], ["notEquals", "is not"], ["contains", "contains"], ["startsWith", "starts with"]] },
+  { value: "managerEmail", label: "Manager email", kind: "text", placeholder: "manager@company.com", operators: [["equals", "is"], ["notEquals", "is not"], ["contains", "contains"], ["startsWith", "starts with"]] },
+  { value: "emailDomain", label: "Email domain", kind: "domain", placeholder: "company.com", operators: [["equals", "is"], ["notEquals", "is not"], ["contains", "contains"], ["startsWith", "starts with"]] },
+  { value: "role", label: "Access role", kind: "role", operators: [["equals", "is"], ["notEquals", "is not"]] },
+  { value: "orgUnitId", label: "Org unit", kind: "orgunit", operators: [["equals", "is"], ["notEquals", "is not"]] },
+  { value: "createdAt", label: "Created date", kind: "date", operators: [["before", "is before"], ["after", "is after"], ["onOrBefore", "is on or before"], ["onOrAfter", "is on or after"]] }
+];
+
+function groupTypeLabel(value) {
+  return { security: "Mail-enabled security", shared: "Shared mailbox", dynamic: "Dynamic distribution" }[value] || "Distribution";
+}
+
+function groupDynamicField(value) {
+  return GROUP_DYNAMIC_FIELDS.find((field) => field.value === value) || GROUP_DYNAMIC_FIELDS[0];
+}
+
+function groupDynamicFilterDefault() {
+  return { match: "all", conditions: [{ field: "department", operator: "equals", value: "" }] };
+}
+
+function groupDynamicNormalizeFilter(filter) {
+  if (!filter || !Array.isArray(filter.conditions) || !filter.conditions.length) return groupDynamicFilterDefault();
+  return {
+    match: filter.match === "any" ? "any" : "all",
+    conditions: filter.conditions.map((condition) => {
+      const meta = groupDynamicField(condition.field);
+      const operator = meta.operators.some(([value]) => value === condition.operator) ? condition.operator : meta.operators[0][0];
+      return { field: meta.value, operator, value: String(condition.value || "") };
+    })
+  };
+}
+
+function groupDynamicOperatorLabel(field, operator) {
+  const meta = groupDynamicField(field);
+  return (meta.operators.find(([value]) => value === operator) || meta.operators[0])[1];
+}
+
+function groupDynamicValueDisplay(condition) {
+  const meta = groupDynamicField(condition.field);
+  if (meta.kind === "orgunit") {
+    const unit = (state.orgUnits || []).find((item) => item.id === condition.value);
+    return unit?.name || "selected org unit";
+  }
+  if (meta.kind === "date") return String(condition.value || "").slice(0, 10);
+  if (meta.kind === "role") return { owner: "Owner", admin: "Admin", member: "Member", readonly: "Read-only" }[condition.value] || condition.value;
+  return condition.value || "value";
+}
+
+function groupDynamicFilterSummary(filter) {
+  const conditions = (filter?.conditions || []).filter((condition) => condition.value);
+  if (!conditions.length) return "No conditions yet";
+  return conditions.map((condition) => `${groupDynamicField(condition.field).label} ${groupDynamicOperatorLabel(condition.field, condition.operator)} ${groupDynamicValueDisplay(condition)}`).join(filter?.match === "any" ? " or " : " and ");
+}
+
+function groupDynamicValueControl(condition) {
+  const meta = groupDynamicField(condition.field);
+  if (meta.kind === "role") {
+    const options = [["owner", "Owner"], ["admin", "Admin"], ["member", "Member"], ["readonly", "Read-only"]].map(([value, label]) => `<option value="${value}" ${condition.value === value ? "selected" : ""}>${label}</option>`).join("");
+    return `<select class="input" data-dynamic-value aria-label="${esc(meta.label)} value"><option value="">Choose role</option>${options}</select>`;
+  }
+  if (meta.kind === "orgunit") {
+    const options = (state.orgUnits || []).map((unit) => `<option value="${esc(unit.id)}" ${condition.value === unit.id ? "selected" : ""}>${esc(unit.name)}</option>`).join("");
+    const known = (state.orgUnits || []).some((unit) => unit.id === condition.value);
+    const fallback = condition.value && !known ? `<option value="${esc(condition.value)}" selected>${esc(condition.value)}</option>` : "";
+    return `<select class="input" data-dynamic-value aria-label="Org unit value"><option value="">Choose org unit</option>${fallback}${options}</select>`;
+  }
+  if (meta.kind === "date") {
+    return `<input class="input" data-dynamic-value type="date" value="${esc(String(condition.value || "").slice(0, 10))}" aria-label="${esc(meta.label)} value">`;
+  }
+  return `<input class="input" data-dynamic-value value="${esc(condition.value || "")}" placeholder="${esc(meta.placeholder || "Value")}" aria-label="${esc(meta.label)} value">`;
+}
+
+function groupDynamicPreviewMarkup(preview) {
+  if (!preview) return `<div class="dynamic-preview-box muted">Run a preview to see who matches before saving.</div>`;
+  const count = Number(preview.count || 0);
+  if (!count) return `<div class="dynamic-preview-box">No active users match these conditions.</div>`;
+  const users = Array.isArray(preview.users) ? preview.users : [];
+  return `<div class="dynamic-preview-box"><span class="dynamic-preview-count">${count} active user${count === 1 ? "" : "s"} match${count === 1 ? "es" : ""}.</span>${users.length ? `<div class="dynamic-preview-users">${users.slice(0, 8).map((user) => `<span class="dynamic-preview-user" title="${esc(user.email)}">${esc(user.name || user.email)}</span>`).join("")}${count > users.length ? `<span class="muted">+${count - users.length} more</span>` : ""}</div>` : ""}</div>`;
+}
+
+function groupDynamicBuilderMarkup(rootId, filter, preview) {
+  const normalized = groupDynamicNormalizeFilter(filter);
+  const rows = normalized.conditions.map((condition, index) => {
+    const meta = groupDynamicField(condition.field);
+    const fieldOptions = GROUP_DYNAMIC_FIELDS.map((field) => `<option value="${field.value}" ${field.value === condition.field ? "selected" : ""}>${field.label}</option>`).join("");
+    const operatorOptions = meta.operators.map(([value, label]) => `<option value="${value}" ${value === condition.operator ? "selected" : ""}>${label}</option>`).join("");
+    return `<div class="dynamic-condition" data-dynamic-condition="${index}">
+      <select class="input" data-dynamic-field aria-label="Membership field">${fieldOptions}</select>
+      <select class="input" data-dynamic-operator aria-label="Membership operator">${operatorOptions}</select>
+      ${groupDynamicValueControl(condition)}
+      <button class="icon-button" type="button" data-dynamic-remove aria-label="Remove condition">${icon("x")}</button>
+    </div>`;
+  }).join("");
+  return `<div class="dynamic-builder" id="${esc(rootId)}">
+    <div class="dynamic-builder-head"><label class="field"><span>Match</span><select class="input" data-dynamic-match aria-label="Match all or any conditions"><option value="all" ${normalized.match === "all" ? "selected" : ""}>All conditions</option><option value="any" ${normalized.match === "any" ? "selected" : ""}>Any condition</option></select></label><small class="muted">Membership is recalculated from active users every time mail is delivered.</small></div>
+    <div class="dynamic-condition-list">${rows || `<div class="empty-mini">No conditions yet. Add one to define membership.</div>`}</div>
+    <div class="dynamic-builder-actions"><button class="btn secondary" type="button" data-dynamic-add>${icon("plus")}Add condition</button><button class="btn secondary" type="button" data-dynamic-preview>${icon("users")}Preview members</button></div>
+    <div data-dynamic-preview-result>${groupDynamicPreviewMarkup(preview)}</div>
+  </div>`;
+}
+
+function groupDynamicFilterFromDom(root) {
+  if (!root) return null;
+  return {
+    match: $("[data-dynamic-match]", root)?.value === "any" ? "any" : "all",
+    conditions: $$("[data-dynamic-condition]", root).map((row) => ({
+      field: $("[data-dynamic-field]", row)?.value || "department",
+      operator: $("[data-dynamic-operator]", row)?.value || "equals",
+      value: String($("[data-dynamic-value]", row)?.value || "").trim()
+    }))
+  };
+}
+
+function bindGroupDynamicBuilder(rootId, handlers) {
+  const root = $("#" + rootId);
+  if (!root) return;
+  const emit = (rerender) => {
+    const filter = groupDynamicFilterFromDom(root);
+    if (filter) handlers.onChange(filter, rerender);
+  };
+  $("[data-dynamic-match]", root)?.addEventListener("change", () => emit(false));
+  $$("[data-dynamic-operator]", root).forEach((select) => select.addEventListener("change", () => emit(false)));
+  $$("[data-dynamic-value]", root).forEach((input) => {
+    input.addEventListener("input", () => emit(false));
+    input.addEventListener("change", () => emit(false));
+  });
+  $$("[data-dynamic-field]", root).forEach((select) => select.addEventListener("change", () => {
+    const filter = groupDynamicFilterFromDom(root);
+    if (!filter) return;
+    const index = Number(select.closest("[data-dynamic-condition]")?.dataset.dynamicCondition);
+    const meta = groupDynamicField(select.value);
+    if (Number.isInteger(index) && filter.conditions[index]) {
+      filter.conditions[index] = { field: meta.value, operator: meta.operators[0][0], value: "" };
+    }
+    handlers.onChange(filter, true);
+  }));
+  $("[data-dynamic-add]", root)?.addEventListener("click", () => {
+    const filter = groupDynamicFilterFromDom(root);
+    if (!filter) return;
+    filter.conditions.push({ field: "department", operator: "equals", value: "" });
+    handlers.onChange(filter, true);
+  });
+  $$("[data-dynamic-remove]", root).forEach((button) => button.addEventListener("click", () => {
+    const filter = groupDynamicFilterFromDom(root);
+    if (!filter) return;
+    const index = Number(button.closest("[data-dynamic-condition]")?.dataset.dynamicCondition);
+    if (Number.isInteger(index)) filter.conditions.splice(index, 1);
+    handlers.onChange(filter, true);
+  }));
+  $("[data-dynamic-preview]", root)?.addEventListener("click", (event) => {
+    const filter = groupDynamicFilterFromDom(root);
+    if (filter) handlers.onPreview(filter, event.currentTarget);
+  });
 }
 
 function groupWizardDefaults() {
@@ -1186,6 +1344,7 @@ function groupWizardDefaults() {
   return {
     step: 0,
     error: "",
+    dynamicPreview: null,
     data: {
       type: "distribution",
       name: "",
@@ -1196,6 +1355,7 @@ function groupWizardDefaults() {
       owners: state.admin?.email ? [state.admin.email] : [],
       members: [],
       nestedGroups: [],
+      dynamicFilter: groupDynamicFilterDefault(),
       privacy: "private",
       allowExternalSenders: false,
       sendCopiesToMembers: false,
@@ -1214,6 +1374,12 @@ async function openNewGroupWizard() {
       state.domains = data.domains || [];
     }
   } catch { /* Keep the wizard usable; domain validation still happens server-side. */ }
+  try {
+    if (!state.orgUnits?.length) {
+      const data = await api("org-units");
+      state.orgUnits = data.orgUnits || [];
+    }
+  } catch { /* The dynamic builder can still use free-form org unit IDs. */ }
   state.groupWizard = groupWizardDefaults();
   openModal({
     title: "Create group",
@@ -1226,7 +1392,8 @@ async function openNewGroupWizard() {
 }
 
 function groupWizardSteps() {
-  return ["Group type", "Basics", "Owners", "Members", "Settings", "Review"];
+  const dynamic = state.groupWizard?.data?.type === "dynamic";
+  return ["Group type", "Basics", "Owners", dynamic ? "Membership" : "Members", "Settings", "Review"];
 }
 
 function groupWizardEmail(value) {
@@ -1244,6 +1411,9 @@ function captureGroupWizardStep() {
     wizard.data.emailLocal = $("#groupWizardLocal")?.value.trim().toLowerCase() || "";
     wizard.data.emailDomain = $("#groupWizardDomain")?.value || "";
     wizard.data.description = $("#groupWizardDescription")?.value.trim() || "";
+  } else if (wizard.step === 3 && wizard.data.type === "dynamic") {
+    const builder = $("#groupWizardDynamic");
+    if (builder) wizard.data.dynamicFilter = groupDynamicFilterFromDom(builder) || wizard.data.dynamicFilter;
   } else if (wizard.step === 4) {
     wizard.data.privacy = $("#groupWizardPrivacy")?.value || "private";
     wizard.data.allowExternalSenders = $("#groupWizardExternal")?.getAttribute("aria-checked") === "true";
@@ -1269,10 +1439,17 @@ function groupWizardValidateStep() {
     if (invalid) return `Remove or correct the invalid owner address ${invalid}.`;
   }
   if (wizard.step === 3) {
-    const invalid = wizard.data.members.find((email) => !groupWizardEmail(email));
-    if (invalid) return `Remove or correct the invalid member address ${invalid}.`;
-    const invalidNested = (wizard.data.nestedGroups || []).find((email) => !groupWizardEmail(email));
-    if (invalidNested) return `Remove or correct the invalid nested group address ${invalidNested}.`;
+    if (wizard.data.type === "dynamic") {
+      const conditions = wizard.data.dynamicFilter?.conditions || [];
+      if (!conditions.length) return "Add at least one membership condition.";
+      const incomplete = conditions.find((condition) => !String(condition.value || "").trim());
+      if (incomplete) return `Choose a value for ${groupDynamicField(incomplete.field).label}.`;
+    } else {
+      const invalid = wizard.data.members.find((email) => !groupWizardEmail(email));
+      if (invalid) return `Remove or correct the invalid member address ${invalid}.`;
+      const invalidNested = (wizard.data.nestedGroups || []).find((email) => !groupWizardEmail(email));
+      if (invalidNested) return `Remove or correct the invalid nested group address ${invalidNested}.`;
+    }
   }
   if (wizard.step === 4 && wizard.data.moderated && wizard.data.moderatorEmail && !groupWizardEmail(wizard.data.moderatorEmail)) {
     return "Enter a valid moderator address.";
@@ -1313,6 +1490,7 @@ function groupWizardTypeStep() {
   const choices = [
     ["distribution", "Distribution", "Creates one email address that delivers to every member. Best for announcements and team lists."],
     ["security", "Mail-enabled security", "An email list that can also be mapped to an administrator role. Use it for protected operational groups."],
+    ["dynamic", "Dynamic distribution", "Computes recipients from user attributes such as department, title or org unit. Membership updates automatically."],
     ["shared", "Shared mailbox", "Retains the existing shared-mailbox group behavior. Use this when converting an existing shared address."]
   ];
   return `<div class="wizard-panel"><h3>Choose a group type</h3><p>Pick the behavior that matches how the group will be used. You can change the type later, subject to role-mapping rules.</p><div class="type-choice-grid">${choices.map(([value, label, description]) => `<label class="type-choice ${data.type === value ? "selected" : ""}"><input type="radio" name="groupType" value="${value}" ${data.type === value ? "checked" : ""}><span><b>${label}</b><small>${description}</small></span></label>`).join("")}</div></div>`;
@@ -1332,10 +1510,19 @@ function groupWizardBasicsStep() {
 function groupWizardPeopleStep(kind) {
   const data = state.groupWizard.data;
   const owner = kind === "owners";
+  if (!owner && data.type === "dynamic") return groupWizardDynamicStep();
   return `<div class="wizard-panel"><h3>${owner ? "Assign owners" : "Add members"}</h3><p>${owner ? "Owners can add or remove members and change group settings. At least one owner is required; two is recommended." : "Members receive group mail and can be added or removed later. You can skip this step and add members afterward."}</p>
     <div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup(kind, data[kind])}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="${kind}" type="email" placeholder="user@company.com" aria-label="Add ${owner ? "owner" : "member"} email"><button class="btn secondary" type="button" data-add-wizard-chip="${kind}">${icon("plus")}Add ${owner ? "owner" : "member"}</button></div></div>
     <div class="wizard-note" style="margin-top:14px">${owner ? "New owners will receive group-management access immediately. The group creator is seeded as the first owner." : "New members receive group mail immediately. Use the group drawer after creation for bulk changes."}</div>
     ${owner ? "" : `<div class="wizard-section"><h4>Nested groups <small class="muted">optional</small></h4><small>Add another group as a member. Mail delivered to this group also reaches the nested group's members, including its nested groups.</small><div class="wizard-chipbox"><div class="wizard-chip-list">${groupWizardChipMarkup("nestedGroups", data.nestedGroups || [])}</div><div class="wizard-add-row"><input class="input" data-wizard-chip-input="nestedGroups" type="email" placeholder="team@company.com" aria-label="Add nested group email"><button class="btn secondary" type="button" data-add-wizard-chip="nestedGroups">${icon("plus")}Add nested group</button></div></div></div>`}
+  </div>`;
+}
+
+function groupWizardDynamicStep() {
+  const wizard = state.groupWizard;
+  return `<div class="wizard-panel"><h3>Define dynamic membership</h3><p>Choose the attributes that decide who receives mail sent to this group. Only active users are included, and the result is recalculated at delivery time.</p>
+    ${groupDynamicBuilderMarkup("groupWizardDynamic", wizard.data.dynamicFilter, wizard.dynamicPreview)}
+    <div class="wizard-note" style="margin-top:14px">Owners manage the group but are not automatically recipients. To include an owner, add a condition that matches their user profile.</div>
   </div>`;
 }
 
@@ -1356,10 +1543,12 @@ function groupWizardReviewStep() {
   const email = `${data.emailLocal || "group"}@${data.emailDomain}`;
   const section = (title, step, rows) => `<div class="wizard-review-section"><div class="wizard-review-head"><b>${title}</b><button type="button" data-wizard-edit="${step}">Edit</button></div><dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${esc(value || "—")}</dd>`).join("")}</dl></div>`;
   return `<div class="wizard-panel"><h3>Review and finish</h3><p>Make sure everything looks right. Use Edit to return to any section before creating the group.</p><div class="wizard-review">
-    ${section("Group type", 0, [["Type", data.type === "security" ? "Mail-enabled security" : data.type === "shared" ? "Shared mailbox" : "Distribution"]])}
+    ${section("Group type", 0, [["Type", groupTypeLabel(data.type)]])}
     ${section("Basics", 1, [["Name", data.name], ["Email", email], ["Description", data.description], ["Aliases", data.aliases.join(", ")]])}
     ${section("Owners", 2, [["Owners", data.owners.join(", ")]])}
-    ${section("Members", 3, [["Members", data.members.length ? data.members.join(", ") : "None yet"], ["Nested groups", (data.nestedGroups || []).length ? data.nestedGroups.join(", ") : "None yet"]])}
+    ${data.type === "dynamic"
+      ? section("Membership", 3, [["Match", data.dynamicFilter?.match === "any" ? "Any condition" : "All conditions"], ["Conditions", groupDynamicFilterSummary(data.dynamicFilter)]])
+      : section("Members", 3, [["Members", data.members.length ? data.members.join(", ") : "None yet"], ["Nested groups", (data.nestedGroups || []).length ? data.nestedGroups.join(", ") : "None yet"]])}
     ${section("Settings", 4, [["Privacy", data.privacy === "public" ? "Public" : "Private"], ["Join policy", data.joinLeavePolicy], ["External senders", data.allowExternalSenders ? "Allowed" : "Blocked"], ["Copies to members", data.sendCopiesToMembers ? "Enabled" : "Disabled"], ["Moderation", data.moderated ? `Moderator: ${data.moderatorEmail || state.admin?.email || "creator"}` : "Off"], ["Directory", data.hiddenFromGal ? "Hidden from GAL" : "Visible"]])}
   </div></div>`;
 }
@@ -1375,6 +1564,7 @@ function renderGroupWizard() {
   $("[data-modal-close]", foot)?.addEventListener("click", closeModal);
   $$('input[name="groupType"]').forEach((radio) => radio.addEventListener("change", () => {
     state.groupWizard.data.type = radio.value;
+    state.groupWizard.dynamicPreview = null;
     renderGroupWizard();
   }));
   ["groupWizardExternal", "groupWizardCopies", "groupWizardModerated", "groupWizardHidden"].forEach((id) => {
@@ -1385,6 +1575,36 @@ function renderGroupWizard() {
     });
   });
   bindGroupWizardChips();
+  if (state.groupWizard.data.type === "dynamic" && state.groupWizard.step === 3) {
+    bindGroupDynamicBuilder("groupWizardDynamic", {
+      onChange: (filter, rerender) => {
+        state.groupWizard.data.dynamicFilter = filter;
+        state.groupWizard.dynamicPreview = null;
+        state.groupWizard.error = "";
+        if (rerender) {
+          renderGroupWizard();
+        } else {
+          const previewBox = $("[data-dynamic-preview-result]", $("#groupWizardDynamic"));
+          if (previewBox) previewBox.innerHTML = groupDynamicPreviewMarkup(null);
+        }
+      },
+      onPreview: async (filter, button) => {
+        button.disabled = true;
+        button.textContent = "Checking…";
+        try {
+          const result = await api("groups/dynamic-preview", { method: "POST", body: { filter } });
+          state.groupWizard.data.dynamicFilter = filter;
+          state.groupWizard.dynamicPreview = result;
+          state.groupWizard.error = "";
+          renderGroupWizard();
+        } catch (error) {
+          button.disabled = false;
+          state.groupWizard.error = error.message || "Could not preview dynamic membership.";
+          renderGroupWizard();
+        }
+      }
+    });
+  }
   $$("[data-wizard-edit]").forEach((button) => button.addEventListener("click", () => {
     state.groupWizard.step = Number(button.dataset.wizardEdit) || 0;
     state.groupWizard.error = "";
@@ -1434,8 +1654,9 @@ async function submitNewGroupWizard() {
         joinLeavePolicy: data.joinLeavePolicy,
         aliases: data.aliases,
         ownerEmails: data.owners,
-        memberEmails: data.members,
-        nestedGroupEmails: data.nestedGroups
+        memberEmails: data.type === "dynamic" ? [] : data.members,
+        nestedGroupEmails: data.type === "dynamic" ? [] : data.nestedGroups,
+        dynamicFilter: data.type === "dynamic" ? data.dynamicFilter : undefined
       }
     });
     closeModal();
@@ -1481,6 +1702,8 @@ async function openGroupDrawer(id) {
     const group = data.group;
     state.group = group;
     const members = group.members || [];
+    const dynamic = group.type === "dynamic";
+    const ownerRows = dynamic ? members.filter((member) => member.memberRole === "owner") : members;
     const scimRole = String(group.scimRole || "");
     const mapped = scimRole !== "";
     const roleManager = can("roles.manage");
@@ -1491,16 +1714,16 @@ async function openGroupDrawer(id) {
       : "";
     const aliases = group.aliases || [];
     $("#drawerRoot").innerHTML = `<div class="drawer-backdrop" data-drawer-close></div><aside class="drawer" role="dialog" aria-modal="true">
-      <div class="drawer-head"><div style="flex:1"><div class="avatar-block"><span class="avatar" style="background:var(--brand-soft);color:var(--brand)">${icon("group")}</span><div><h2>${esc(group.name)}</h2><p>${esc(group.email)} · ${esc(group.type)} group</p></div></div>${badge(group.status)}</div><button class="icon-button" data-drawer-close aria-label="Close">${icon("x")}</button></div>
+      <div class="drawer-head"><div style="flex:1"><div class="avatar-block"><span class="avatar" style="background:var(--brand-soft);color:var(--brand)">${icon("group")}</span><div><h2>${esc(group.name)}</h2><p>${esc(group.email)} · ${esc(groupTypeLabel(group.type))}</p></div></div>${badge(group.status)}</div><button class="icon-button" data-drawer-close aria-label="Close">${icon("x")}</button></div>
       <div class="drawer-body">
         <div class="detail-list">
           <div class="detail-row"><span>Description</span><b>${esc(group.description || "—")}</b></div>
           <div class="detail-row"><span>Privacy</span><b>${esc(group.privacy === "public" ? "Public" : "Private")}</b></div>
           <div class="detail-row"><span>Owners</span><b>${(group.owners || []).length}</b></div>
-          <div class="detail-row"><span>Members</span><b>${members.length}</b></div>
+          <div class="detail-row"><span>${dynamic ? "Computed members" : "Members"}</span><b>${dynamic ? Number(group.dynamicCount || 0) : members.length}</b></div>
           <div class="detail-row"><span>Created</span><b>${formatDate(group.createdAt)}</b></div>
           <div class="detail-row"><span>Aliases</span><b>${aliases.length ? `<span class="group-alias-list">${aliases.map((address) => `<span class="group-alias">${esc(address)}</span>`).join("")}</span>` : "—"}</b></div>
-          <div class="detail-row"><span>Nested groups</span><b>${(group.nestedGroups || []).length}</b></div>
+          ${dynamic ? "" : `<div class="detail-row"><span>Nested groups</span><b>${(group.nestedGroups || []).length}</b></div>`}
         </div>
         <div class="mini-section"><h3>Delivery settings</h3>
           <div class="detail-list">
@@ -1511,13 +1734,20 @@ async function openGroupDrawer(id) {
             <div class="detail-row"><span>Directory visibility</span><b>${group.hiddenFromGal ? "Hidden from GAL" : "Visible"}</b></div>
           </div>
         </div>
-        <div class="mini-section"><h3>Nested groups</h3>
-          ${(group.nestedGroups || []).length ? group.nestedGroups.map((nested) => `<div class="detail-row"><span><b>${esc(nested.name)}</b><small class="muted" style="display:block">${esc(nested.email)} · ${nested.members} direct member${nested.members === 1 ? "" : "s"}</small></span><b>${canMembers && !mapped ? `<button class="icon-button" data-remove-nested-group="${esc(nested.id)}" aria-label="Remove ${esc(nested.name)}">${icon("x")}</button>` : badge(nested.status)}</b></div>`).join("") : `<div class="empty-mini">No nested groups.</div>`}
+        ${dynamic ? `<div class="mini-section"><h3>Dynamic membership</h3>
+          <div class="detail-list">
+            <div class="detail-row"><span>Match</span><b>${group.dynamicFilter?.match === "any" ? "Any condition" : "All conditions"}</b></div>
+            <div class="detail-row"><span>Conditions</span><b>${esc(groupDynamicFilterSummary(group.dynamicFilter))}</b></div>
+          </div>
+          ${groupDynamicPreviewMarkup({ count: group.dynamicCount, users: group.dynamicPreview || [] })}
+          ${canMembers ? `<button class="btn secondary" type="button" data-edit-dynamic="${esc(group.id)}" style="margin-top:10px">${icon("sliders")}Edit membership</button>` : ""}
+        </div>` : `<div class="mini-section"><h3>Nested groups</h3>
+          ${(group.nestedGroups || []).length ? group.nestedGroups.map((nested) => `<div class="detail-row"><span><b>${esc(nested.name)}</b><small class="muted" style="display:block">${esc(nested.email)} · ${nested.type === "dynamic" ? `${Number(nested.dynamicCount || 0)} computed` : `${nested.members} direct member${nested.members === 1 ? "" : "s"}`}</small></span><b>${canMembers && !mapped ? `<button class="icon-button" data-remove-nested-group="${esc(nested.id)}" aria-label="Remove ${esc(nested.name)}">${icon("x")}</button>` : badge(nested.status)}</b></div>`).join("") : `<div class="empty-mini">No nested groups.</div>`}
           ${canMembers && !mapped ? `<form id="addGroupNestedForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Nest another group</span><input id="groupNestedSearch" type="email" placeholder="team@company.com" required></label><button class="btn primary" type="submit">${icon("plus")}Add</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">Nested groups deliver to their members. A role-mapped security group cannot contain nested groups.</p>` : mapped ? `<p class="muted" style="font-size:10.5px;margin:7px 0 0">Nested groups are disabled while this group has a role mapping.</p>` : ""}
-        </div>
+        </div>`}
         ${scimRoleMappingSection(group)}${mappedNotice}
-        <div class="mini-section"><h3>Members</h3>${members.length ? members.map((member) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:7px"><span class="avatar" style="width:24px;height:24px;font-size:9px;background:${esc(member.color)}">${esc(member.initials)}</span>${esc(member.name)}<small class="muted">${esc(member.memberRole)}</small></span><b>${canMembers ? `<button class="icon-button" data-remove-member="${esc(member.id)}" aria-label="Remove ${esc(member.name)}">${icon("x")}</button>` : esc(member.email)}</b></div>`).join("") : `<div class="empty-mini">No members yet.</div>`}</div>
-        ${canMembers ? `<form id="addGroupMemberForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Add user by email</span><input id="groupMemberSearch" type="email" placeholder="user@company.com" required></label><button class="btn primary" type="submit">${icon("plus")}Add</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">Enter the exact user email in this organization.</p>` : ""}
+        <div class="mini-section"><h3>${dynamic ? "Owners" : "Members"}</h3>${ownerRows.length ? ownerRows.map((member) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:7px"><span class="avatar" style="width:24px;height:24px;font-size:9px;background:${esc(member.color)}">${esc(member.initials)}</span>${esc(member.name)}<small class="muted">${esc(member.memberRole)}</small></span><b>${canMembers ? `<button class="icon-button" data-remove-member="${esc(member.id)}" aria-label="Remove ${esc(member.name)}">${icon("x")}</button>` : esc(member.email)}</b></div>`).join("") : `<div class="empty-mini">${dynamic ? "No owners yet." : "No members yet."}</div>`}</div>
+        ${canMembers ? `<form id="addGroupMemberForm" class="inline-form" style="margin-top:14px"><label class="field"><span>${dynamic ? "Add owner by email" : "Add user by email"}</span><input id="groupMemberSearch" type="email" placeholder="${dynamic ? "owner@company.com" : "user@company.com"}" required></label><button class="btn primary" type="submit">${icon("plus")}${dynamic ? "Add owner" : "Add"}</button></form><p class="muted" style="font-size:10.5px;margin-top:7px">${dynamic ? "Dynamic recipients are computed from conditions; owners manage the group without becoming recipients automatically." : "Enter the exact user email in this organization."}</p>` : ""}
       </div>
       <div class="drawer-foot">${can("groups.manage") ? `<button class="btn secondary" data-group-edit="${esc(group.id)}">${icon("sliders")}Edit group</button>` : ""}${canDelete ? `<button class="btn danger" data-group-delete="${esc(group.id)}">${icon("trash")}Delete group</button>` : ""}</div>
     </aside>`;
@@ -1564,8 +1794,8 @@ async function openGroupDrawer(id) {
         const list = await api(`users?q=${encodeURIComponent($("#groupMemberSearch").value.trim())}&limit=5`);
         const match = (list.users || []).find((user) => user.email.toLowerCase() === $("#groupMemberSearch").value.trim().toLowerCase());
         if (!match) throw new Error("No user in this organization has that email");
-        await api(`groups/${encodeURIComponent(group.id)}/members`, { method: "POST", body: { userId: match.id } });
-        toast("Member added");
+        await api(`groups/${encodeURIComponent(group.id)}/members`, { method: "POST", body: { userId: match.id, memberRole: dynamic ? "owner" : "member" } });
+        toast(dynamic ? "Owner added" : "Member added");
         await openGroupDrawer(group.id);
       } catch (error) { showError(error); }
     });
@@ -1577,6 +1807,7 @@ async function openGroupDrawer(id) {
         await openGroupDrawer(group.id);
       } catch (error) { showError(error); }
     });
+    $("[data-edit-dynamic]")?.addEventListener("click", () => openGroupDynamicModal(group));
     $$("[data-remove-nested-group]").forEach((button) => button.addEventListener("click", async () => {
       try {
         await api(`groups/${encodeURIComponent(group.id)}/nested/${encodeURIComponent(button.dataset.removeNestedGroup)}`, { method: "DELETE" });
@@ -1603,6 +1834,10 @@ function editGroupModal(group) {
   const scimRole = String(group.scimRole || "");
   const mapped = scimRole !== "";
   const lifecycleLocked = mapped && !can("roles.manage");
+  const dynamicGroup = group.type === "dynamic";
+  const typeEntries = dynamicGroup
+    ? [["dynamic", "Dynamic distribution"]]
+    : [["distribution", "Distribution"], ["security", "Mail-enabled security"], ["shared", "Shared mailbox"]];
   const editNotice = !mapped ? "" : lifecycleLocked
     ? `<div class="group-role-notice" data-scim-edit-notice>${icon("lock")}<span>This group is mapped to the ${esc(scimRoleLabel(scimRole))} role. Changing its type or status requires group management and role management permissions (<code>groups.manage</code> and <code>roles.manage</code>).</span></div>`
     : `<div class="group-role-notice" data-scim-edit-notice>${icon("lock")}<span>This group is mapped to the ${esc(scimRoleLabel(scimRole))} role and must remain a security group. Clear the role mapping in the group drawer before changing its type.</span></div>`;
@@ -1612,7 +1847,7 @@ function editGroupModal(group) {
     wide: true,
     body: `<form id="editGroupForm">
       <div class="field-row"><label class="field"><span>Group name</span><input class="input" data-group-edit-field="name" value="${esc(group.name)}" required></label><label class="field"><span>Email</span><input class="input" data-group-edit-field="email" type="email" value="${esc(group.email)}" required></label></div>
-      <div class="field-row"><label class="field"><span>Type</span><select class="input" data-group-edit-field="type" ${lifecycleLocked ? "disabled" : ""}>${["distribution", "security", "shared"].map((type) => `<option value="${type}" ${group.type === type ? "selected" : ""} ${mapped && type !== "security" ? "disabled" : ""}>${type === "security" ? "Mail-enabled security" : type === "shared" ? "Shared mailbox" : "Distribution"}</option>`).join("")}</select></label><label class="field"><span>Status</span><select class="input" data-group-edit-field="status" ${lifecycleLocked ? "disabled" : ""}>${["active", "archived"].map((status) => `<option value="${status}" ${group.status === status ? "selected" : ""}>${status[0].toUpperCase() + status.slice(1)}</option>`).join("")}</select></label></div>
+      <div class="field-row"><label class="field"><span>Type</span><select class="input" data-group-edit-field="type" ${lifecycleLocked || dynamicGroup ? "disabled" : ""}>${typeEntries.map(([type, label]) => `<option value="${type}" ${group.type === type ? "selected" : ""} ${mapped && type !== "security" ? "disabled" : ""}>${label}</option>`).join("")}</select>${dynamicGroup ? `<small class="muted">Dynamic membership is edited from the group drawer.</small>` : ""}</label><label class="field"><span>Status</span><select class="input" data-group-edit-field="status" ${lifecycleLocked ? "disabled" : ""}>${["active", "archived"].map((status) => `<option value="${status}" ${group.status === status ? "selected" : ""}>${status[0].toUpperCase() + status.slice(1)}</option>`).join("")}</select></label></div>
       <label class="field"><span>Description</span><input class="input" data-group-edit-field="description" value="${esc(group.description || "")}" maxlength="500"></label>
       <div class="field-row"><label class="field"><span>Privacy</span><select class="input" data-group-edit-field="privacy"><option value="private" ${group.privacy !== "public" ? "selected" : ""}>Private</option><option value="public" ${group.privacy === "public" ? "selected" : ""}>Public</option></select></label><label class="field"><span>Join / leave policy</span><select class="input" data-group-edit-field="joinLeavePolicy"><option value="closed" ${!group.joinLeavePolicy || group.joinLeavePolicy === "closed" ? "selected" : ""}>Closed</option><option value="open" ${group.joinLeavePolicy === "open" ? "selected" : ""}>Open</option><option value="approval" ${group.joinLeavePolicy === "approval" ? "selected" : ""}>Approval required</option></select></label></div>
       <div class="setting-row"><div class="setting-copy"><b>Allow external senders</b><small>Let people outside the organization send mail to this group.</small></div><div class="setting-control"><input type="checkbox" data-group-edit-bool="allowExternalSenders" ${group.allowExternalSenders ? "checked" : ""}></div></div>
@@ -1625,6 +1860,78 @@ function editGroupModal(group) {
     </form>`,
     footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" data-modal-submit="editGroupForm">Save group</button>`
   });
+}
+
+async function openGroupDynamicModal(group) {
+  try {
+    if (!state.orgUnits?.length) {
+      const data = await api("org-units");
+      state.orgUnits = data.orgUnits || [];
+    }
+  } catch { /* Org unit filters still validate server-side. */ }
+  state.groupDynamicEdit = {
+    group,
+    filter: groupDynamicNormalizeFilter(group.dynamicFilter),
+    preview: group.dynamicCount === undefined ? null : { count: group.dynamicCount, users: group.dynamicPreview || [] }
+  };
+  openModal({
+    title: "Edit dynamic membership",
+    subtitle: `${group.name} · ${group.email}`,
+    wide: true,
+    body: `<div id="groupDynamicEditBody"></div>`,
+    footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" id="saveDynamicMembership">Save membership</button>`
+  });
+  renderGroupDynamicEditor();
+  $("#saveDynamicMembership")?.addEventListener("click", saveGroupDynamicMembership);
+}
+
+function renderGroupDynamicEditor() {
+  const editor = state.groupDynamicEdit;
+  const body = $("#groupDynamicEditBody");
+  if (!editor || !body) return;
+  body.innerHTML = `<p class="muted" style="margin-top:0">Mail to this group is delivered to active users who match these conditions. Changes take effect at the next delivery.</p>
+    ${groupDynamicBuilderMarkup("groupDynamicEditor", editor.filter, editor.preview)}`;
+  bindGroupDynamicBuilder("groupDynamicEditor", {
+    onChange: (filter, rerender) => {
+      editor.filter = filter;
+      editor.preview = null;
+      if (rerender) {
+        renderGroupDynamicEditor();
+      } else {
+        const previewBox = $("[data-dynamic-preview-result]", $("#groupDynamicEditor"));
+        if (previewBox) previewBox.innerHTML = groupDynamicPreviewMarkup(null);
+      }
+    },
+    onPreview: async (filter, button) => {
+      button.disabled = true;
+      button.textContent = "Checking…";
+      try {
+        const result = await api("groups/dynamic-preview", { method: "POST", body: { filter } });
+        editor.filter = filter;
+        editor.preview = result;
+        renderGroupDynamicEditor();
+      } catch (error) {
+        button.disabled = false;
+        showError(error);
+      }
+    }
+  });
+}
+
+async function saveGroupDynamicMembership() {
+  const editor = state.groupDynamicEdit;
+  if (!editor) return;
+  const button = $("#saveDynamicMembership");
+  if (button) { button.disabled = true; button.textContent = "Saving…"; }
+  try {
+    await api("groups/" + encodeURIComponent(editor.group.id), { method: "PATCH", body: { dynamicFilter: editor.filter } });
+    toast("Dynamic membership updated");
+    closeModal();
+    await openGroupDrawer(editor.group.id);
+  } catch (error) {
+    if (button) { button.disabled = false; button.textContent = "Save membership"; }
+    showError(error);
+  }
 }
 
 async function submitGroupForm(formId, groupId) {

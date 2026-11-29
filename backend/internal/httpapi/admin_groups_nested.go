@@ -46,6 +46,10 @@ func (s *Server) adminAddGroupNested(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "GROUP_NESTED", "Could not load the group")
 		return
 	}
+	if parent.GroupType == "dynamic" {
+		writeError(w, http.StatusBadRequest, "NESTED_GROUP", "A dynamic group computes its own membership and cannot contain nested groups")
+		return
+	}
 	if parent.ScimRole != "" {
 		writeError(w, http.StatusBadRequest, "ROLE", "A role-mapped security group cannot contain nested groups")
 		return

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -251,21 +252,22 @@ func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Name                 string   `json:"name"`
-		Email                string   `json:"email"`
-		Description          string   `json:"description"`
-		Type                 string   `json:"type"`
-		Privacy              string   `json:"privacy"`
-		AllowExternalSenders bool     `json:"allowExternalSenders"`
-		SendCopiesToMembers  bool     `json:"sendCopiesToMembers"`
-		Moderated            bool     `json:"moderated"`
-		ModeratorEmail       string   `json:"moderatorEmail"`
-		HiddenFromGAL        bool     `json:"hiddenFromGal"`
-		JoinLeavePolicy      string   `json:"joinLeavePolicy"`
-		Aliases              []string `json:"aliases"`
-		OwnerEmails          []string `json:"ownerEmails"`
-		MemberEmails         []string `json:"memberEmails"`
-		NestedGroupEmails    []string `json:"nestedGroupEmails"`
+		Name                 string          `json:"name"`
+		Email                string          `json:"email"`
+		Description          string          `json:"description"`
+		Type                 string          `json:"type"`
+		Privacy              string          `json:"privacy"`
+		AllowExternalSenders bool            `json:"allowExternalSenders"`
+		SendCopiesToMembers  bool            `json:"sendCopiesToMembers"`
+		Moderated            bool            `json:"moderated"`
+		ModeratorEmail       string          `json:"moderatorEmail"`
+		HiddenFromGAL        bool            `json:"hiddenFromGal"`
+		JoinLeavePolicy      string          `json:"joinLeavePolicy"`
+		Aliases              []string        `json:"aliases"`
+		OwnerEmails          []string        `json:"ownerEmails"`
+		MemberEmails         []string        `json:"memberEmails"`
+		NestedGroupEmails    []string        `json:"nestedGroupEmails"`
+		DynamicFilter        json.RawMessage `json:"dynamicFilter"`
 	}
 	if err := decodeJSON(w, r, &body, 128*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
@@ -280,6 +282,19 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	groupType, ok := normalizeGroupType(body.Type)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "TYPE", "Invalid group type")
+		return
+	}
+	var dynamicFilter groupDynamicFilter
+	dynamicFilterJSON := []byte("{}")
+	if groupType == "dynamic" {
+		var filterErr error
+		dynamicFilter, dynamicFilterJSON, filterErr = normalizeGroupDynamicFilter(body.DynamicFilter, true)
+		if filterErr != nil {
+			writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", filterErr.Error())
+			return
+		}
+	} else if len(body.DynamicFilter) > 0 {
+		writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", "Dynamic membership is only available for dynamic distribution groups")
 		return
 	}
 	privacy, ok := normalizeGroupPrivacy(body.Privacy)
@@ -337,6 +352,10 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		ownerEmails = []string{normalizeEmailValue(sess.User.Email)}
 	}
 	memberEmails := normalizeGroupEmails(body.MemberEmails)
+	if groupType == "dynamic" && len(memberEmails) > 0 {
+		writeError(w, http.StatusBadRequest, "MEMBER", "Dynamic group membership is computed; remove static members")
+		return
+	}
 	allEmails := append(append([]string{}, ownerEmails...), memberEmails...)
 	userIDs, missing, err := s.groupUserIDMap(r.Context(), sess.ActiveTenantID, allEmails)
 	if err != nil {
@@ -348,6 +367,10 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nestedEmails := normalizeGroupEmails(body.NestedGroupEmails)
+	if groupType == "dynamic" && len(nestedEmails) > 0 {
+		writeError(w, http.StatusBadRequest, "NESTED_GROUP", "A dynamic group cannot contain nested groups")
+		return
+	}
 	nestedIDs, missingNested, err := s.groupIDMap(r.Context(), sess.ActiveTenantID, nestedEmails)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "GROUP", "Could not resolve nested groups")
@@ -369,13 +392,14 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRow(ctx, `
 		INSERT INTO groups (tenant_id, name, email, description, group_type, status,
 		                    privacy, allow_external_senders, send_copies_to_members,
-		                    moderated, moderator_user_id, hidden_from_gal, join_leave_policy, created_by)
-		VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,NULLIF($10,'')::uuid,$11,$12,$13)
+		                    moderated, moderator_user_id, hidden_from_gal, join_leave_policy,
+		                    dynamic_filter, created_by)
+		VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,NULLIF($10,'')::uuid,$11,$12,$13::jsonb,$14)
 		RETURNING id::text
 	`, sess.ActiveTenantID, truncate(body.Name, 100), body.Email,
 		truncate(strings.TrimSpace(body.Description), 500), groupType, privacy,
 		body.AllowExternalSenders, body.SendCopiesToMembers, body.Moderated,
-		moderatorID, body.HiddenFromGAL, joinPolicy, sess.User.ID).Scan(&id)
+		moderatorID, body.HiddenFromGAL, joinPolicy, string(dynamicFilterJSON), sess.User.ID).Scan(&id)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "GROUP_EXISTS", "That group email is already in use")
@@ -429,6 +453,7 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 	s.recordAdminAudit(ctx, sess, sess.User, "admin.group_created", body.Email, "Created group", map[string]any{
 		"groupId": id, "type": groupType, "privacy": privacy, "aliases": len(aliases),
 		"owners": len(ownerEmails), "members": len(memberEmails), "nested": len(nestedEmails),
+		"dynamicConditions": len(dynamicFilter.Conditions),
 	})
 	group, _ := s.adminGroupDetail(ctx, id, sess.ActiveTenantID)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "group": group})
@@ -447,20 +472,21 @@ func (s *Server) adminGetGroup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Name                 *string   `json:"name"`
-		Email                *string   `json:"email"`
-		Description          *string   `json:"description"`
-		Type                 *string   `json:"type"`
-		Status               *string   `json:"status"`
-		ScimRole             *string   `json:"scimRole"`
-		Privacy              *string   `json:"privacy"`
-		AllowExternalSenders *bool     `json:"allowExternalSenders"`
-		SendCopiesToMembers  *bool     `json:"sendCopiesToMembers"`
-		Moderated            *bool     `json:"moderated"`
-		ModeratorEmail       *string   `json:"moderatorEmail"`
-		HiddenFromGAL        *bool     `json:"hiddenFromGal"`
-		JoinLeavePolicy      *string   `json:"joinLeavePolicy"`
-		Aliases              *[]string `json:"aliases"`
+		Name                 *string         `json:"name"`
+		Email                *string         `json:"email"`
+		Description          *string         `json:"description"`
+		Type                 *string         `json:"type"`
+		Status               *string         `json:"status"`
+		ScimRole             *string         `json:"scimRole"`
+		Privacy              *string         `json:"privacy"`
+		AllowExternalSenders *bool           `json:"allowExternalSenders"`
+		SendCopiesToMembers  *bool           `json:"sendCopiesToMembers"`
+		Moderated            *bool           `json:"moderated"`
+		ModeratorEmail       *string         `json:"moderatorEmail"`
+		HiddenFromGAL        *bool           `json:"hiddenFromGal"`
+		JoinLeavePolicy      *string         `json:"joinLeavePolicy"`
+		Aliases              *[]string       `json:"aliases"`
+		DynamicFilter        json.RawMessage `json:"dynamicFilter"`
 	}
 	if err := decodeJSON(w, r, &body, 128*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
@@ -501,15 +527,16 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	scimRole := existing.ScimRole
 	var privacy, joinPolicy, moderatorEmail, moderatorID string
 	var allowExternalSenders, sendCopiesToMembers, moderated, hiddenFromGAL bool
+	var existingDynamicFilter []byte
 	if err := tx.QueryRow(ctx, `
 		SELECT g.privacy, g.allow_external_senders, g.send_copies_to_members,
 		       g.moderated, COALESCE(g.moderator_user_id::text, ''), COALESCE(m.email::text, ''),
-		       g.hidden_from_gal, g.join_leave_policy
+		       g.hidden_from_gal, g.join_leave_policy, g.dynamic_filter
 		FROM groups g
 		LEFT JOIN users m ON m.id = g.moderator_user_id AND m.tenant_id = g.tenant_id
 		WHERE g.id = $1 AND g.tenant_id = $2
 	`, existing.ID, sess.ActiveTenantID).Scan(&privacy, &allowExternalSenders, &sendCopiesToMembers,
-		&moderated, &moderatorID, &moderatorEmail, &hiddenFromGAL, &joinPolicy); err != nil {
+		&moderated, &moderatorID, &moderatorEmail, &hiddenFromGAL, &joinPolicy, &existingDynamicFilter); err != nil {
 		writeError(w, http.StatusInternalServerError, "GROUP", "Could not load group settings")
 		return
 	}
@@ -534,11 +561,48 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		description = truncate(strings.TrimSpace(*body.Description), 500)
 	}
 	if body.Type != nil {
-		if *body.Type != "distribution" && *body.Type != "security" && *body.Type != "shared" {
+		normalized, ok := normalizeGroupType(*body.Type)
+		if !ok {
 			writeError(w, http.StatusBadRequest, "TYPE", "Invalid group type")
 			return
 		}
-		groupType = *body.Type
+		groupType = normalized
+	}
+	var dynamicFilter groupDynamicFilter
+	dynamicFilterJSON := existingDynamicFilter
+	if body.DynamicFilter != nil {
+		if groupType != "dynamic" {
+			writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", "Dynamic membership is only available for dynamic distribution groups")
+			return
+		}
+		var filterErr error
+		dynamicFilter, dynamicFilterJSON, filterErr = normalizeGroupDynamicFilter(body.DynamicFilter, true)
+		if filterErr != nil {
+			writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", filterErr.Error())
+			return
+		}
+	} else if groupType == "dynamic" {
+		var filterErr error
+		dynamicFilter, _, filterErr = normalizeGroupDynamicFilter(existingDynamicFilter, true)
+		if filterErr != nil {
+			writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", filterErr.Error())
+			return
+		}
+	}
+	if groupType == "dynamic" && existing.GroupType != "dynamic" {
+		var regularMembers, nestedChildren int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM group_members WHERE group_id = $1 AND member_role = 'member'`, existing.ID).Scan(&regularMembers); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not validate dynamic group membership")
+			return
+		}
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM group_nested_members WHERE parent_group_id = $1 AND tenant_id = $2`, existing.ID, sess.ActiveTenantID).Scan(&nestedChildren); err != nil {
+			writeError(w, http.StatusInternalServerError, "GROUP", "Could not validate dynamic group membership")
+			return
+		}
+		if regularMembers > 0 || nestedChildren > 0 {
+			writeError(w, http.StatusBadRequest, "DYNAMIC_FILTER", "Remove static members and nested groups before converting this group to dynamic")
+			return
+		}
 	}
 	if body.Status != nil {
 		if *body.Status != "active" && *body.Status != "archived" {
@@ -691,6 +755,10 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	if body.JoinLeavePolicy != nil {
 		addSet("join_leave_policy", joinPolicy)
 	}
+	if body.DynamicFilter != nil {
+		args = append(args, string(dynamicFilterJSON))
+		sets = append(sets, fmt.Sprintf("dynamic_filter = $%d::jsonb", len(args)))
+	}
 	if body.Moderated != nil || body.ModeratorEmail != nil {
 		addSet("moderated", moderated)
 		args = append(args, moderatorID)
@@ -738,6 +806,11 @@ func (s *Server) adminUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAdminAudit(ctx, sess, sess.User, "admin.group_updated", email, "Updated group", map[string]any{"groupId": existing.ID})
+	if body.DynamicFilter != nil {
+		s.recordAdminAudit(ctx, sess, sess.User, "admin.group_dynamic_filter_updated", email, "Updated dynamic membership", map[string]any{
+			"groupId": existing.ID, "conditions": len(dynamicFilter.Conditions), "match": dynamicFilter.Match,
+		})
+	}
 	if mappingChanged {
 		detail := "Cleared group role mapping"
 		if scimRole != "" {
@@ -846,6 +919,10 @@ func (s *Server) adminAddGroupMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator with role management permission can change membership of a group with a role mapping")
 		return
 	}
+	if existing.GroupType == "dynamic" && body.MemberRole != "owner" {
+		writeError(w, http.StatusBadRequest, "MEMBER", "Dynamic group membership is computed; only owners can be added")
+		return
+	}
 	var userEmail string
 	if err := tx.QueryRow(ctx, `
 		SELECT email::text FROM users
@@ -909,9 +986,17 @@ func (s *Server) adminRemoveGroupMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator with role management permission can change membership of a group with a role mapping")
 		return
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, existing.ID, userID)
+	deleteSQL := `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`
+	if existing.GroupType == "dynamic" {
+		deleteSQL += ` AND member_role = 'owner'`
+	}
+	tag, err := tx.Exec(ctx, deleteSQL, existing.ID, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "GROUP_MEMBER", "Could not remove group member")
+		return
+	}
+	if tag.RowsAffected() == 0 && existing.GroupType == "dynamic" {
+		writeError(w, http.StatusBadRequest, "MEMBER", "Dynamic group membership is computed; only owners can be removed")
 		return
 	}
 	if tag.RowsAffected() > 0 {
@@ -941,16 +1026,18 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 	var privacy, moderatorEmail, joinPolicy string
 	var allowExternalSenders, sendCopiesToMembers, moderated, hiddenFromGAL bool
 	var created time.Time
+	var dynamicFilterRaw []byte
 	err := s.store.DB.QueryRow(ctx, `
 		SELECT g.id::text, g.name, g.email::text, g.description, g.group_type, g.status, g.scim_role,
 		       g.privacy, g.allow_external_senders, g.send_copies_to_members, g.moderated,
-		       COALESCE(m.email::text, ''), g.hidden_from_gal, g.join_leave_policy, g.created_at
+		       COALESCE(m.email::text, ''), g.hidden_from_gal, g.join_leave_policy, g.created_at,
+		       g.dynamic_filter
 		FROM groups g
 		LEFT JOIN users m ON m.id = g.moderator_user_id AND m.tenant_id = g.tenant_id
 		WHERE g.id = $1 AND g.tenant_id = $2
 	`, id, tenantID).Scan(&groupID, &name, &email, &description, &groupType, &status, &scimRole,
 		&privacy, &allowExternalSenders, &sendCopiesToMembers, &moderated,
-		&moderatorEmail, &hiddenFromGAL, &joinPolicy, &created)
+		&moderatorEmail, &hiddenFromGAL, &joinPolicy, &created, &dynamicFilterRaw)
 	if err != nil {
 		return nil, err
 	}
@@ -989,6 +1076,22 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 	if err != nil {
 		return nil, err
 	}
+	dynamicFilter := json.RawMessage(`{"match":"all","conditions":[]}`)
+	if len(dynamicFilterRaw) > 0 {
+		dynamicFilter = json.RawMessage(dynamicFilterRaw)
+	}
+	dynamicCount := 0
+	dynamicPreview := []map[string]any{}
+	if groupType == "dynamic" {
+		var filter groupDynamicFilter
+		if err := json.Unmarshal(dynamicFilterRaw, &filter); err != nil {
+			return nil, err
+		}
+		dynamicCount, dynamicPreview, err = s.groupDynamicPreview(ctx, tenantID, filter, 10)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return map[string]any{
 		"id": groupID, "name": name, "email": email, "description": description,
 		"type": groupType, "status": status, "scimRole": scimRole, "createdAt": formatAdminTime(created),
@@ -997,6 +1100,7 @@ func (s *Server) adminGroupDetail(ctx context.Context, id, tenantID string) (map
 		"moderatorEmail": moderatorEmail, "hiddenFromGal": hiddenFromGAL,
 		"joinLeavePolicy": joinPolicy, "aliases": aliases, "owners": owners,
 		"nestedGroups": nestedGroups, "nestedCount": len(nestedGroups),
+		"dynamicFilter": dynamicFilter, "dynamicCount": dynamicCount, "dynamicPreview": dynamicPreview,
 		"members": members, "memberCount": len(members), "ownerCount": len(owners),
 	}, nil
 }

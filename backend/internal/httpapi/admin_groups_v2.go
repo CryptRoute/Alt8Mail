@@ -48,6 +48,8 @@ func normalizeGroupType(value string) (string, bool) {
 		return "security", true
 	case "shared":
 		return "shared", true
+	case "dynamic":
+		return "dynamic", true
 	}
 	return "", false
 }
@@ -193,8 +195,14 @@ func (s *Server) groupIDMap(ctx context.Context, tenantID string, emails []strin
 
 func (s *Server) groupNestedDetail(ctx context.Context, tenantID, groupID string) ([]map[string]any, error) {
 	rows, err := s.store.DB.Query(ctx, `
-		SELECT g.id::text, g.name, g.email::text, g.status,
-		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members
+		SELECT g.id::text, g.name, g.email::text, g.status, g.group_type,
+		       (SELECT count(*) FROM group_members gm WHERE gm.group_id = g.id) AS members,
+		       CASE WHEN g.group_type = 'dynamic' THEN (
+		         SELECT count(*) FROM users u
+		         JOIN tenants t ON t.id = u.tenant_id
+		         WHERE u.tenant_id = g.tenant_id AND u.status = 'active' AND u.deleted_at IS NULL
+		           AND t.status = 'active' AND public.group_dynamic_matches(u, g.dynamic_filter)
+		       ) ELSE -1 END AS dynamic_count
 		FROM group_nested_members n
 		JOIN groups g ON g.id = n.child_group_id AND g.tenant_id = n.tenant_id
 		WHERE n.parent_group_id = $1 AND n.tenant_id = $2
@@ -206,10 +214,14 @@ func (s *Server) groupNestedDetail(ctx context.Context, tenantID, groupID string
 	defer rows.Close()
 	groups := []map[string]any{}
 	for rows.Next() {
-		var id, name, email, status string
-		var members int
-		if rows.Scan(&id, &name, &email, &status, &members) == nil {
-			groups = append(groups, map[string]any{"id": id, "name": name, "email": email, "status": status, "members": members})
+		var id, name, email, status, groupType string
+		var members, dynamicCount int
+		if rows.Scan(&id, &name, &email, &status, &groupType, &members, &dynamicCount) == nil {
+			item := map[string]any{"id": id, "name": name, "email": email, "status": status, "type": groupType, "members": members}
+			if dynamicCount >= 0 {
+				item["dynamicCount"] = dynamicCount
+			}
+			groups = append(groups, item)
 		}
 	}
 	return groups, rows.Err()
