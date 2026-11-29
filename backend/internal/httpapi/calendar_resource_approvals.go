@@ -86,6 +86,12 @@ func (s *Server) decideCalendarResourceApproval(w http.ResponseWriter, r *http.R
 		SET status=$4, actor_user_id=NULLIF($5,'')::uuid
 		WHERE event_id=$1 AND resource_id=$2 AND tenant_id=$3 AND status='pending'
 	`, eventID, resourceID, sess.User.TenantID, status, sess.User.ID)
+	_, _ = s.store.DB.Exec(r.Context(), `
+		UPDATE public.resource_approval_mail_queue
+		SET sent_at=COALESCE(sent_at,now()), last_attempt_at=now(),
+		    last_error=CASE WHEN sent_at IS NULL THEN 'Approval decision recorded before delivery' ELSE last_error END
+		WHERE event_id=$1 AND resource_id=$2 AND tenant_id=$3
+	`, eventID, resourceID, sess.User.TenantID)
 	if status == "accepted" {
 		_, _ = s.store.DB.Exec(r.Context(), `
 			UPDATE public.calendar_resources SET last_booked_at=now(), updated_at=now()

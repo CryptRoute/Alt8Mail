@@ -15,12 +15,12 @@ func TestResourceBookingPolicyDefaultsAndNormalization(t *testing.T) {
 	if !policy.AllowRecurring || policy.BookingWindowDays != 0 || policy.MaxDurationMinutes != 0 || policy.BufferMinutes != 0 || policy.ConflictBehavior != "reject" {
 		t.Fatalf("unexpected defaults: %#v", policy)
 	}
-	raw := json.RawMessage(`{"allowRecurring":false,"bookingWindowDays":30,"maxDurationMinutes":120,"bufferMinutes":15,"conflictBehavior":"decline"}`)
+	raw := json.RawMessage(`{"allowRecurring":false,"bookingWindowDays":30,"maxDurationMinutes":120,"bufferMinutes":15,"conflictBehavior":"allow"}`)
 	policy, encoded, err := normalizeResourceBookingPolicy(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if policy.AllowRecurring || policy.BookingWindowDays != 30 || policy.MaxDurationMinutes != 120 || policy.BufferMinutes != 15 || policy.ConflictBehavior != "decline" {
+	if policy.AllowRecurring || policy.BookingWindowDays != 30 || policy.MaxDurationMinutes != 120 || policy.BufferMinutes != 15 || policy.ConflictBehavior != "allow" {
 		t.Fatalf("unexpected normalized policy: %#v", policy)
 	}
 	roundTrip, err := parseResourceBookingPolicy(encoded)
@@ -35,7 +35,7 @@ func TestResourceBookingPolicyDefaultsAndNormalization(t *testing.T) {
 		`{"bookingWindowDays":3651}`,
 		`{"maxDurationMinutes":10081}`,
 		`{"bufferMinutes":1441}`,
-		`{"conflictBehavior":"allow"}`,
+		`{"conflictBehavior":"sometimes"}`,
 	} {
 		if _, _, err := normalizeResourceBookingPolicy(json.RawMessage(invalid)); err == nil {
 			t.Fatalf("expected %s to be rejected", invalid)
@@ -43,6 +43,10 @@ func TestResourceBookingPolicyDefaultsAndNormalization(t *testing.T) {
 	}
 	if _, err := parseResourceBookingPolicy([]byte("not-json")); err == nil {
 		t.Fatal("malformed stored policy must be rejected")
+	}
+	legacy, _, err := normalizeResourceBookingPolicy(json.RawMessage(`{"conflictBehavior":"decline"}`))
+	if err != nil || legacy.ConflictBehavior != "reject" {
+		t.Fatalf("legacy decline should canonicalize to reject: %#v %v", legacy, err)
 	}
 }
 

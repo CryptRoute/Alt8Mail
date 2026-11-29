@@ -1290,6 +1290,9 @@ func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, e
 		}
 	}
 	for _, item := range prepared {
+		if item.policy.ConflictBehavior == "allow" {
+			continue
+		}
 		var busy string
 		err := tx.QueryRow(ctx, `
 			SELECT cr.name
@@ -1387,6 +1390,16 @@ func (s *Server) notifyResourceApproval(ctx context.Context, tx pgx.Tx, tenantID
 			      AND n.detail LIKE '%' || $5 || '%' AND n.title=$4
 			  )
 		`, newID("notification"), tenantID, userID, title, eventID, resourceID, actorID)
+		_, _ = tx.Exec(ctx, `
+			INSERT INTO public.resource_approval_mail_queue
+				(id, tenant_id, user_id, event_id, resource_id, resource_name, actor_user_id)
+			SELECT $1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid
+			WHERE EXISTS (
+				SELECT 1 FROM public.users u
+				WHERE u.id=$3 AND u.tenant_id=$2 AND u.deleted_at IS NULL AND u.status='active'
+			)
+			ON CONFLICT (user_id, event_id, resource_id) DO NOTHING
+		`, newID("resmail"), tenantID, userID, eventID, resourceID, resourceName, actorID)
 	}
 }
 

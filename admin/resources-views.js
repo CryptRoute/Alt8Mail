@@ -237,7 +237,7 @@ function resourcePolicyRows(policy) {
     <div class="detail-row"><span>Maximum duration</span><b>${value.maxDurationMinutes > 0 ? `${value.maxDurationMinutes} minutes` : "No limit"}</b></div>
     <div class="detail-row"><span>Recurring bookings</span><b>${value.allowRecurring ? "Allowed" : "Blocked"}</b></div>
     <div class="detail-row"><span>Buffer between bookings</span><b>${value.bufferMinutes > 0 ? `${value.bufferMinutes} minutes` : "None"}</b></div>
-    <div class="detail-row"><span>Conflicts</span><b>Rejected</b></div>`;
+    <div class="detail-row"><span>Conflicts</span><b>${value.conflictBehavior === "allow" ? "Allowed (double booking)" : "Rejected"}</b></div>`;
 }
 
 function renderResourceDetail(resource) {
@@ -489,6 +489,7 @@ function resourceWizardPolicyStep() {
   return `<div class="wizard-panel"><h3>Booking policy</h3><p>Choose whether requests are accepted automatically, who can approve them, and the limits every organizer must follow.</p>
     <label class="field"><span>Approval</span><select class="input" id="resourceApprovalMode"><option value="auto" ${wizard.approvalMode !== "approval" ? "selected" : ""}>Auto-accept non-conflicting bookings</option><option value="approval" ${wizard.approvalMode === "approval" ? "selected" : ""}>Require approval</option></select><small class="muted">Conflicts are always rejected, even for auto-accept resources.</small></label>
     ${wizard.approvalMode === "approval" ? `<div class="field-row"><label class="field"><span>Approver</span><input class="input" id="resourceWizardApprover" list="resourceUserOptions" value="${esc(wizard.approver)}" placeholder="Defaults to you"><small class="muted">The approver receives a notification for each request.</small></label><label class="field"><span>Delegates <small class="muted">comma-separated emails</small></span><input class="input" id="resourceWizardDelegates" value="${esc(wizard.delegates)}" placeholder="colleague@company.com"><small class="muted">Delegates can also approve or deny requests.</small></label></div><datalist id="resourceUserOptions">${resourceState.users.map((user) => `<option value="${esc(user.email)}">${esc(user.name)}</option>`).join("")}</datalist>` : ""}
+    <label class="field"><span>Conflicts</span><select class="input" id="resourceConflictBehavior"><option value="reject" ${policy.conflictBehavior !== "allow" ? "selected" : ""}>Reject conflicting bookings</option><option value="allow" ${policy.conflictBehavior === "allow" ? "selected" : ""}>Allow double booking</option></select><small class="muted">Reject is recommended. Allow permits overlapping accepted bookings for this resource.</small></label>
     <div class="field-row"><label class="field"><span>Booking window <small class="muted">days ahead, 0 = no limit</small></span><input class="input" id="resourceWizardWindow" type="number" min="0" max="3650" value="${Number(policy.bookingWindowDays || 0)}"></label><label class="field"><span>Maximum duration <small class="muted">minutes, 0 = no limit</small></span><input class="input" id="resourceWizardDuration" type="number" min="0" max="10080" value="${Number(policy.maxDurationMinutes || 0)}"></label><label class="field"><span>Buffer <small class="muted">minutes between bookings</small></span><input class="input" id="resourceWizardBuffer" type="number" min="0" max="1440" value="${Number(policy.bufferMinutes || 0)}"></label></div>
     <div class="setting-row"><div class="setting-copy"><b>Allow recurring bookings</b><small>Let organizers attach a recurring event to this resource.</small></div><div class="setting-control"><input type="checkbox" id="resourceWizardRecurring" ${policy.allowRecurring ? "checked" : ""}></div></div>
     <div class="wizard-note">Booking rules are evaluated when an event is created or its time changes. Existing historical bookings are preserved when a resource is archived.</div></div>`;
@@ -501,7 +502,7 @@ function resourceWizardReviewStep() {
   return `<div class="wizard-panel"><h3>Review and create</h3><p>Check the address and booking rules before the resource appears in the calendar.</p><div class="wizard-review">
     ${section("Type", 0, [["Resource type", resourceLabel(wizard.kind)]])}
     ${section("Basics", 1, [["Name", wizard.name], ["Address", `${wizard.emailLocal}@${wizard.emailDomain}`], ["Location", wizard.location], ["Description", wizard.description], ...(wizard.kind === "room" ? [["Capacity", String(wizard.capacity || 0)]] : [])])}
-    ${section("Booking policy", 2, [["Approval", wizard.approvalMode === "approval" ? `Required${wizard.approver ? ` · ${wizard.approver}` : " · defaults to you"}` : "Auto-accept"], ["Delegates", wizard.delegates], ["Booking window", policy.bookingWindowDays > 0 ? `${policy.bookingWindowDays} days` : "No limit"], ["Maximum duration", policy.maxDurationMinutes > 0 ? `${policy.maxDurationMinutes} minutes` : "No limit"], ["Recurring", policy.allowRecurring ? "Allowed" : "Blocked"], ["Buffer", policy.bufferMinutes > 0 ? `${policy.bufferMinutes} minutes` : "None"]])}
+    ${section("Booking policy", 2, [["Approval", wizard.approvalMode === "approval" ? `Required${wizard.approver ? ` · ${wizard.approver}` : " · defaults to you"}` : "Auto-accept"], ["Delegates", wizard.delegates], ["Booking window", policy.bookingWindowDays > 0 ? `${policy.bookingWindowDays} days` : "No limit"], ["Maximum duration", policy.maxDurationMinutes > 0 ? `${policy.maxDurationMinutes} minutes` : "No limit"], ["Recurring", policy.allowRecurring ? "Allowed" : "Blocked"], ["Buffer", policy.bufferMinutes > 0 ? `${policy.bufferMinutes} minutes` : "None"], ["Conflicts", policy.conflictBehavior === "allow" ? "Allowed (double booking)" : "Rejected"]])}
   </div></div>`;
 }
 
@@ -527,7 +528,8 @@ function captureResourceWizard() {
       bookingWindowDays: Math.max(0, Math.min(3650, Number($("#resourceWizardWindow")?.value) || 0)),
       maxDurationMinutes: Math.max(0, Math.min(10080, Number($("#resourceWizardDuration")?.value) || 0)),
       bufferMinutes: Math.max(0, Math.min(1440, Number($("#resourceWizardBuffer")?.value) || 0)),
-      allowRecurring: Boolean($("#resourceWizardRecurring")?.checked)
+      allowRecurring: Boolean($("#resourceWizardRecurring")?.checked),
+      conflictBehavior: $("#resourceConflictBehavior")?.value === "allow" ? "allow" : "reject"
     };
   }
 }

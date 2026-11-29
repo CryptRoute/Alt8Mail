@@ -93,8 +93,14 @@ func applyResourceBookingPolicyInput(policy resourceBookingPolicy, input resourc
 	if policy.ConflictBehavior == "" {
 		policy.ConflictBehavior = resourceDefaultConflictAction
 	}
-	if policy.ConflictBehavior != "reject" && policy.ConflictBehavior != "decline" {
-		return policy, fmt.Errorf("conflict behavior must be reject or decline")
+	if policy.ConflictBehavior == "decline" {
+		policy.ConflictBehavior = "reject"
+	}
+	if policy.ConflictBehavior == "permit" {
+		policy.ConflictBehavior = "allow"
+	}
+	if policy.ConflictBehavior != "reject" && policy.ConflictBehavior != "allow" {
+		return policy, fmt.Errorf("conflict behavior must be reject or allow")
 	}
 	if policy.BookingWindowDays < 0 || policy.BookingWindowDays > resourceMaxBookingWindowDays {
 		return policy, fmt.Errorf("booking window must be between 0 and %d days", resourceMaxBookingWindowDays)
