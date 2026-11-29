@@ -27,6 +27,8 @@
     <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3.5 13.7 9l5.5 1.7-5.5 1.7L12 18l-1.7-5.6L4.8 10.7 10.3 9 12 3.5Z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></symbol>
     <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5.5A1.5 1.5 0 0 1 5.5 4h8A1.5 1.5 0 0 1 15 5.5V21M15 9h3.5A1.5 1.5 0 0 1 20 10.5V21M2 21h20M7 8h4M7 12h4M7 16h4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17M8 13h2M14 13h2M8 17h2M14 17h2"/></symbol>
+    <symbol id="i-location" viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -122,6 +124,7 @@
           <a class="nav-link" href="#/overview" data-view="overview" data-permission="tenant.read"><svg class="icon"><use href="#i-grid"/></svg><span>Overview</span></a>
           <a class="nav-link" href="#/users" data-view="users" data-permission="users.read"><svg class="icon"><use href="#i-users"/></svg><span>Users</span><em id="navUserCount"></em></a>
           <a class="nav-link" href="#/groups" data-view="groups" data-permission="groups.read"><svg class="icon"><use href="#i-group"/></svg><span>Groups</span></a>
+          <a class="nav-link" href="#/resources" data-view="resources" data-permission="resources.read"><svg class="icon"><use href="#i-calendar"/></svg><span>Resources</span></a>
           <a class="nav-link" href="#/team-inboxes" data-view="team-inboxes" data-permission="groups.read"><svg class="icon"><use href="#i-users"/></svg><span>Team inboxes</span></a>
           <a class="nav-link" href="#/org-units" data-view="org-units" data-permission="orgunits.read"><svg class="icon"><use href="#i-tree"/></svg><span>Org units</span></a>
           <a class="nav-link" href="#/domains" data-view="domains" data-permission="domains.read"><svg class="icon"><use href="#i-globe"/></svg><span>Domains</span><em id="navDomainState"></em></a>
@@ -195,6 +198,7 @@
   <script src="./import-views.js?v=3.12.3" defer></script>
   <script src="./migration-views.js?v=3.12.3" defer></script>
   <script src="./migration-wizard.js?v=3.12.3" defer></script>
+  <script src="./resources-views.js?v=3.12.3" defer></script>
   <script src="./admin.js?v=3.12.3" defer></script>
 </body>
 </html>

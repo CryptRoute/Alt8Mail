@@ -86,12 +86,12 @@ func (s *Server) calendarResourceUtilization(w http.ResponseWriter, r *http.Requ
 	rows, err := s.store.DB.Query(r.Context(), `
 		SELECT cr.id, cr.name, count(er.event_id), COALESCE(sum(EXTRACT(EPOCH FROM (e.ends_at - e.starts_at)) / 60), 0)
 		FROM public.calendar_resources cr
-		LEFT JOIN public.calendar_event_resources er ON er.resource_id=cr.id
+		LEFT JOIN public.calendar_event_resources er ON er.resource_id=cr.id AND er.status='accepted'
 		LEFT JOIN public.calendar_events e ON e.id=er.event_id AND e.status <> 'cancelled'
 		  AND e.starts_at > now() - ($2 * interval '1 day')
-		WHERE cr.tenant_id=$1 AND cr.created_by=$3 AND cr.active
+		WHERE cr.tenant_id=$1 AND cr.active AND (cr.created_by=$3 OR cr.managed_by_tenant OR $4)
 		GROUP BY cr.id, cr.name ORDER BY cr.name
-	`, sess.User.TenantID, days, sess.User.ID)
+	`, sess.User.TenantID, days, sess.User.ID, calendarRoleIsAdmin(sess.User.Role))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "RESOURCE_UTILIZATION", "Could not load resource utilization")
 		return

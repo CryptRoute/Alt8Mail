@@ -851,3 +851,30 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
 
 .admin-shell .migration-ready { color: var(--good); }
 .admin-shell .migration-attention { color: var(--warn); }
+
+/* ---------- resources 1.0 ---------- */
+.resource-toolbar .input { min-width: 150px; }
+.resource-toolbar .spacer { flex: 1; }
+.resource-check { width: 30px; text-align: center; }
+.resource-check input { margin: 0; }
+.resource-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.resource-name > div { min-width: 0; }
+.resource-name b { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-name small { display: block; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-name .entity-icon { flex: none; }
+.resource-util { display: flex; align-items: center; gap: 7px; min-width: 100px; }
+.resource-util b { font-size: 10.5px; min-width: 30px; text-align: right; }
+.resource-util-track { flex: 1; height: 5px; min-width: 48px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.resource-util-track span { display: block; height: 100%; border-radius: inherit; background: var(--brand); }
+.resource-util-large { max-width: 360px; margin-top: 8px; }
+.resource-util-large b { font-size: 13px; }
+.resource-pagination { display: flex; align-items: center; gap: 7px; margin-top: 12px; color: var(--muted); font-size: 11px; }
+.resource-pagination .spacer { flex: 1; }
+.resource-bulkbar { display: flex; align-items: center; gap: 7px; margin: -4px 0 12px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--brand) 25%, var(--line)); border-radius: 8px; background: var(--brand-soft); font-size: 11.5px; }
+.resource-bulkbar .spacer { flex: 1; }
+.resource-empty-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.resource-booking-list { display: flex; flex-direction: column; gap: 6px; }
+.resource-booking { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); }
+.resource-booking > div { min-width: 0; }
+.resource-booking b { display: block; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-booking small { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.45; }

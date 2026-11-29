@@ -31,6 +31,8 @@ var adminPermissionCatalog = []permissionDescriptor{
 	{"users.aliases", "Manage aliases", "Users", "Add and remove sendable email aliases.", "medium"},
 	{"groups.read", "View groups", "Directory", "List groups and membership.", "low"},
 	{"groups.manage", "Manage groups", "Directory", "Create groups, change membership and archives.", "medium"},
+	{"resources.read", "View resources", "Workspace", "Read rooms, equipment, booking policy and utilization.", "low"},
+	{"resources.manage", "Manage resources", "Workspace", "Create, edit and archive rooms and equipment, and set their booking policy.", "medium"},
 	{"orgunits.read", "View org units", "Directory", "View the organization unit tree.", "low"},
 	{"orgunits.manage", "Manage org units", "Directory", "Create, move and delete organizational units.", "medium"},
 	{"roles.read", "View admin roles", "Access control", "Read roles and their permission matrices.", "low"},
@@ -65,7 +67,7 @@ var adminPermissionCatalog = []permissionDescriptor{
 var tenantAdminPermissionKeys = []string{
 	"tenant.read", "tenant.manage",
 	"users.read", "users.create", "users.update", "users.delete", "users.reset_password", "users.security", "users.aliases",
-	"groups.read", "groups.manage", "orgunits.read", "orgunits.manage",
+	"groups.read", "groups.manage", "resources.read", "resources.manage", "orgunits.read", "orgunits.manage",
 	"roles.read", "roles.manage", "policies.read", "policies.manage",
 	"domains.read", "domains.manage", "audit.read", "sessions.manage",
 	"legal.read", "legal.manage", "legal.review",

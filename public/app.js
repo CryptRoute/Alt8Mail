@@ -22872,7 +22872,7 @@ function renderEventResources() {
   const chosen = new Set(selected.map((resource) => resource.id));
   const options = (state.calendarResources || []).filter((resource) => !chosen.has(resource.id));
   select.innerHTML = `<option value="">${options.length ? t("ui.calendar.add-a-room-or-resource") : t("ui.calendar.no-saved-rooms-yet-use")}</option>` + options.map((resource) =>
-    `<option value="${esc(resource.id)}">${esc(resource.name)}${resource.location ? ` · ${esc(resource.location)}` : ""}${resource.capacity ? ` · seats ${Number(resource.capacity)}` : ""}</option>`).join("");
+    `<option value="${esc(resource.id)}">${esc(resource.name)}${resource.location ? ` · ${esc(resource.location)}` : ""}${resource.capacity ? ` · seats ${Number(resource.capacity)}` : ""}${resource.managedByTenant ? ` · ${t("ui.calendar.organization-resource")}` : ""}</option>`).join("");
   select.disabled = locked || options.length === 0;
 }
 
@@ -22902,7 +22902,7 @@ function ensureCalendarResourceDialog() {
       <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:8px 0"><input id="calendarResourceApproval" type="checkbox"> ${t("ui.calendar.require-approval-before-this-resource-is-booked")}</label>
       <label class="form-field" id="calendarResourceApproverWrap" hidden><span>${t("ui.calendar.approver-email")}</span><input id="calendarResourceApprover" type="email" placeholder="${esc(t("ui.calendar.defaults-to-you"))}"></label>
       <div class="mini-section" id="calendarResourceApprovals" hidden></div>
-      <p class="resource-dialog-hint">${t("ui.calendar.rooms-and-resources-are-visible-only-in-your-acc")}</p>
+      <p class="resource-dialog-hint">${t("ui.calendar.organization-resources-are-managed-by-your-admin")}</p>
       <p class="resource-dialog-error" id="calendarResourceError" hidden></p>
     </div>
     <div class="dialog-foot"><button class="btn-secondary" type="button" data-resource-cancel>${t("tasks.action.cancel")}</button><button class="btn-primary" type="button" id="calendarResourceSave">${t("ui.calendar.add-resource")}</button></div>

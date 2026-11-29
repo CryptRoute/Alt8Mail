@@ -16,9 +16,9 @@ func (s *Server) listCalendarResourceApprovals(w http.ResponseWriter, r *http.Re
 		JOIN public.calendar_events e ON e.id=er.event_id
 		LEFT JOIN public.users u ON u.id=e.user_id
 		WHERE er.status='pending' AND cr.tenant_id=$1
-		  AND (cr.approver_user_id=$2 OR cr.created_by=$2)
+		  AND (cr.approver_user_id=$2 OR cr.created_by=$2 OR $2 = ANY(cr.delegates_user_ids) OR $3)
 		ORDER BY e.starts_at ASC LIMIT 200
-	`, sess.User.TenantID, sess.User.ID)
+	`, sess.User.TenantID, sess.User.ID, calendarRoleIsAdmin(sess.User.Role))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "RESOURCE_APPROVALS", "Could not load resource approvals")
 		return
@@ -63,8 +63,9 @@ func (s *Server) decideCalendarResourceApproval(w http.ResponseWriter, r *http.R
 		JOIN public.calendar_resources cr ON cr.id=er.resource_id
 		JOIN public.calendar_events e ON e.id=er.event_id
 		WHERE er.event_id=$1 AND er.resource_id=$2 AND er.status='pending'
-		  AND cr.tenant_id=$3 AND (cr.approver_user_id=$4 OR cr.created_by=$4)
-	`, eventID, resourceID, sess.User.TenantID, sess.User.ID).Scan(&resourceName, &eventTitle, &organizerID)
+		  AND cr.tenant_id=$3
+		  AND (cr.approver_user_id=$4 OR cr.created_by=$4 OR $4 = ANY(cr.delegates_user_ids) OR $5)
+	`, eventID, resourceID, sess.User.TenantID, sess.User.ID, calendarRoleIsAdmin(sess.User.Role)).Scan(&resourceName, &eventTitle, &organizerID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "RESOURCE_APPROVAL", "Pending resource approval not found")
 		return
@@ -79,6 +80,17 @@ func (s *Server) decideCalendarResourceApproval(w http.ResponseWriter, r *http.R
 	`, eventID, resourceID, status); err != nil {
 		writeError(w, http.StatusInternalServerError, "RESOURCE_APPROVAL", "Could not save the resource decision")
 		return
+	}
+	_, _ = s.store.DB.Exec(r.Context(), `
+		UPDATE public.resource_booking_events
+		SET status=$4, actor_user_id=NULLIF($5,'')::uuid
+		WHERE event_id=$1 AND resource_id=$2 AND tenant_id=$3 AND status='pending'
+	`, eventID, resourceID, sess.User.TenantID, status, sess.User.ID)
+	if status == "accepted" {
+		_, _ = s.store.DB.Exec(r.Context(), `
+			UPDATE public.calendar_resources SET last_booked_at=now(), updated_at=now()
+			WHERE id=$1 AND tenant_id=$2
+		`, resourceID, sess.User.TenantID)
 	}
 	if organizerID != "" {
 		_, _ = s.store.DB.Exec(r.Context(), `

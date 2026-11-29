@@ -1441,6 +1441,8 @@
   "ui.calendar.require-approval-before-this-resource-is-booked": "Require approval before this resource is booked",
   "ui.calendar.approver-email": "Approver email",
   "ui.calendar.rooms-and-resources-are-visible-only-in-your-acc": "Rooms and resources are visible only in your account. Their internal addresses never receive email.",
+  "ui.calendar.organization-resource": "Organization",
+  "ui.calendar.organization-resources-are-managed-by-your-admin": "Organization resources are managed by your administrator. Resources you add stay in your account. Their internal addresses never receive email.",
   "ui.calendar.add-resource": "Add resource",
   "ui.calendar.pending-room-requests": "Pending room requests",
   "ui.calendar.approve": "Approve",

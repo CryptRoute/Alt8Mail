@@ -354,6 +354,23 @@ func (s *Server) acceptCalendarProposal(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if !applyException {
+		attendeeCount := 0
+		for _, raw := range stateSlice(event, "attendeeList") {
+			entry, ok := raw.(map[string]any)
+			if ok && strings.TrimSpace(stateString(entry, "email")) != "" {
+				attendeeCount++
+			}
+		}
+		if attendeeCount == 0 {
+			attendeeCount = 1
+		}
+		if err := s.replaceCalendarEventResources(r.Context(), tx, id, sess.User.TenantID, sess.User.ID, nil,
+			proposal.StartsAt, proposal.EndsAt, attendeeCount, stateString(event, "recurrenceRule")); err != nil {
+			writeFromError(w, err)
+			return
+		}
+	}
 	if _, err := tx.Exec(r.Context(), `
 		UPDATE calendar_attendees SET status='needs-action', responded_at=NULL, note=''
 		WHERE event_id=$1 AND organizer=false

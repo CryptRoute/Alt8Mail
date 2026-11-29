@@ -171,6 +171,8 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /users/bulk", s.adminRequirePermission("users.update", s.adminBulkUsers))
 	mux.HandleFunc("GET /users/{id}/sessions", s.adminRequirePermission("sessions.manage", s.adminUserSessions))
 
+	s.registerAdminResourceRoutes(mux)
+
 	mux.HandleFunc("GET /groups", s.adminRequirePermission("groups.read", s.adminListGroups))
 	mux.HandleFunc("POST /groups", s.adminRequirePermission("groups.manage", s.adminCreateGroup))
 	mux.HandleFunc("GET /groups/{id}", s.adminRequirePermission("groups.read", s.adminGetGroup))

@@ -67,10 +67,12 @@ type calendarResourcePublic struct {
 	Email            string `json:"email"`
 	Kind             string `json:"kind"`
 	Location         string `json:"location"`
+	Description      string `json:"description,omitempty"`
 	Capacity         int    `json:"capacity"`
 	RequiresApproval bool   `json:"requiresApproval"`
 	ApproverEmail    string `json:"approverEmail,omitempty"`
 	Status           string `json:"status,omitempty"`
+	ManagedByTenant  bool   `json:"managedByTenant,omitempty"`
 }
 
 type calendarExceptionPublic struct {
@@ -151,7 +153,7 @@ func (s *Server) getCalendarEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subscriptions, _ := s.loadCalendarSubscriptions(r.Context(), sess.User.ID)
-	resources, _ := s.loadCalendarResources(r.Context(), sess.User.TenantID, sess.User.ID)
+	resources, _ := s.loadCalendarResources(r.Context(), sess.User.TenantID, sess.User.ID, calendarRoleIsAdmin(sess.User.Role))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events": events, "calendarEvents": events, "count": len(events),
 		"calendars": calendars, "subscriptions": subscriptions,
@@ -564,7 +566,7 @@ func (s *Server) createCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		err = s.replaceCalendarAttendees(r.Context(), tx, id, attendees, record.AttendeeNames, organizerUser, record.Organizer, false)
 	}
 	if err == nil {
-		err = s.replaceCalendarEventResources(r.Context(), tx, id, sess.User.TenantID, sess.User.ID, body.ResourceIDs, record.StartsAt, record.EndsAt)
+		err = s.replaceCalendarEventResources(r.Context(), tx, id, sess.User.TenantID, sess.User.ID, body.ResourceIDs, record.StartsAt, record.EndsAt, len(attendees)+1, record.RecurrenceRule)
 	}
 	if err != nil {
 		writeFromError(w, err)
@@ -671,7 +673,7 @@ func (s *Server) updateCalendarEvent(w http.ResponseWriter, r *http.Request) {
 		err = s.replaceCalendarAttendees(r.Context(), tx, id, attendees, record.AttendeeNames, organizerUser, record.Organizer, true)
 	}
 	if err == nil {
-		err = s.replaceCalendarEventResources(r.Context(), tx, id, sess.User.TenantID, sess.User.ID, body.ResourceIDs, record.StartsAt, record.EndsAt)
+		err = s.replaceCalendarEventResources(r.Context(), tx, id, sess.User.TenantID, sess.User.ID, body.ResourceIDs, record.StartsAt, record.EndsAt, len(attendees)+1, record.RecurrenceRule)
 	}
 	if err != nil {
 		writeFromError(w, err)
@@ -1184,7 +1186,7 @@ func (s *Server) calendarAttachmentSnapshots(ctx context.Context, userID string,
 // replaceCalendarAttendees always records the organizer. On a new event it
 // keeps existing responses; on an update every guest response is reset to
 // NEEDS-ACTION because the invitation SEQUENCE has advanced.
-func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, eventID, tenantID, userID string, resourceIDs []string, startsAt, endsAt time.Time) error {
+func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, eventID, tenantID, userID string, resourceIDs []string, startsAt, endsAt time.Time, attendeeCount int, recurrenceRule string) error {
 	if resourceIDs == nil {
 		rows, err := tx.Query(ctx, `SELECT resource_id FROM calendar_event_resources WHERE event_id=$1`, eventID)
 		if err != nil {
@@ -1213,20 +1215,27 @@ func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, e
 		unique = append(unique, id)
 	}
 	if len(unique) == 0 {
+		if err := s.cancelRemovedResourceBookings(ctx, tx, tenantID, eventID, unique, userID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `DELETE FROM calendar_event_resources WHERE event_id=$1`, eventID)
 		return err
 	}
 	type resourceRow struct {
-		id, name, email, approver string
-		requiresApproval          bool
+		id, name, email, kind, approver string
+		requiresApproval                bool
+		capacity                        int
+		policy                          []byte
+		delegates                       []string
 	}
 	found := map[string]resourceRow{}
 	rows, err := tx.Query(ctx, `
-		SELECT id, name, email::text, requires_approval,
-		       COALESCE(approver_user_id::text, created_by::text, '')
+		SELECT id, name, email::text, kind, capacity, requires_approval,
+		       COALESCE(approver_user_id::text, created_by::text, ''), booking_policy,
+		       COALESCE(array_to_json(delegates_user_ids)::text, '[]')
 		FROM calendar_resources
 		WHERE tenant_id=$1 AND id = ANY($2::text[])
-		  AND ((created_by=$3 AND active=true)
+		  AND ((active=true AND (created_by=$3 OR managed_by_tenant))
 		       OR id IN (SELECT resource_id FROM calendar_event_resources WHERE event_id=$4))
 	`, tenantID, unique, userID, eventID)
 	if err != nil {
@@ -1234,13 +1243,43 @@ func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, e
 	}
 	for rows.Next() {
 		var item resourceRow
-		if rows.Scan(&item.id, &item.name, &item.email, &item.requiresApproval, &item.approver) == nil {
+		var delegatesJSON string
+		if rows.Scan(&item.id, &item.name, &item.email, &item.kind, &item.capacity,
+			&item.requiresApproval, &item.approver, &item.policy, &delegatesJSON) == nil {
+			_ = json.Unmarshal([]byte(delegatesJSON), &item.delegates)
 			found[item.id] = item
 		}
 	}
 	rows.Close()
 	if len(found) != len(unique) {
 		return fail(http.StatusBadRequest, "EVENT_RESOURCES", "One of those rooms or resources is unavailable")
+	}
+	type preparedResource struct {
+		resourceRow
+		policy resourceBookingPolicy
+		status string
+	}
+	prepared := make([]preparedResource, 0, len(unique))
+	now := time.Now()
+	recurring := strings.TrimSpace(recurrenceRule) != ""
+	for _, id := range unique {
+		item := found[id]
+		policy, policyErr := parseResourceBookingPolicy(item.policy)
+		if policyErr != nil {
+			policy = defaultResourceBookingPolicy()
+		}
+		capacity := 0
+		if item.kind == "room" {
+			capacity = item.capacity
+		}
+		if err := policy.validateBooking(now, startsAt, endsAt, recurring, attendeeCount, capacity); err != nil {
+			return fail(http.StatusBadRequest, "RESOURCE_POLICY", item.name+": "+err.Error())
+		}
+		status := "accepted"
+		if item.requiresApproval {
+			status = "pending"
+		}
+		prepared = append(prepared, preparedResource{resourceRow: item, policy: policy, status: status})
 	}
 	sort.Strings(unique)
 	for _, id := range unique {
@@ -1250,44 +1289,105 @@ func (s *Server) replaceCalendarEventResources(ctx context.Context, tx pgx.Tx, e
 			return err
 		}
 	}
-	var busy string
-	if err := tx.QueryRow(ctx, `
-		SELECT cr.name
-		FROM calendar_event_resources er
-		JOIN calendar_events e ON e.id=er.event_id
-		JOIN calendar_resources cr ON cr.id=er.resource_id
-		WHERE er.resource_id = ANY($1::text[]) AND e.id <> $2
-		  AND e.status <> 'cancelled' AND e.starts_at < $4 AND e.ends_at > $3
-		LIMIT 1
-	`, unique, eventID, startsAt, endsAt).Scan(&busy); err == nil && busy != "" {
-		return fail(http.StatusConflict, "RESOURCE_BUSY", busy+" is already booked for that time")
+	for _, item := range prepared {
+		var busy string
+		err := tx.QueryRow(ctx, `
+			SELECT cr.name
+			FROM calendar_event_resources er
+			JOIN calendar_events e ON e.id=er.event_id
+			JOIN calendar_resources cr ON cr.id=er.resource_id
+			WHERE er.resource_id=$1 AND e.id<>$2 AND e.status<>'cancelled'
+			  AND er.status IN ('pending','accepted','tentative')
+			  AND e.starts_at < $4 AND e.ends_at > $3
+			LIMIT 1
+		`, item.id, eventID, startsAt.Add(-item.policy.bufferDuration()), endsAt.Add(item.policy.bufferDuration())).Scan(&busy)
+		if err == nil && busy != "" {
+			return fail(http.StatusConflict, "RESOURCE_BUSY", busy+" is already booked for that time")
+		}
+	}
+	if err := s.cancelRemovedResourceBookings(ctx, tx, tenantID, eventID, unique, userID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM calendar_event_resources WHERE event_id=$1`, eventID); err != nil {
 		return err
 	}
-	for _, id := range unique {
-		item := found[id]
-		status := "accepted"
-		if item.requiresApproval {
-			status = "pending"
-		}
+	for _, item := range prepared {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO calendar_event_resources (event_id, resource_id, name, email, status)
 			VALUES ($1,$2,$3,$4,$5)
-		`, eventID, id, item.name, item.email, status); err != nil {
+		`, eventID, item.id, item.name, item.email, item.status); err != nil {
 			return err
 		}
-		if status == "pending" && item.approver != "" {
-			_, _ = tx.Exec(ctx, `
-				INSERT INTO public.mail_notifications (id, tenant_id, user_id, kind, title, body, detail)
-				SELECT $1,$2,$3,'resource_approval',$4,COALESCE(e.title,'Calendar event'),
-				       'Event ' || $5 || ' · resource ' || $6
-				FROM public.calendar_events e WHERE e.id=$5
-				  AND NOT EXISTS (SELECT 1 FROM public.mail_notifications n WHERE n.user_id=$3 AND n.kind='resource_approval' AND n.detail LIKE '%' || $5 || '%' AND n.title=$4)
-			`, newID("notification"), tenantID, item.approver, truncate("Room approval: "+item.name, 240), eventID, id)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO resource_booking_events (id, tenant_id, resource_id, event_id, status, actor_user_id)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,'')::uuid)
+		`, newID("resbooking"), tenantID, item.id, eventID, item.status, userID); err != nil {
+			return err
+		}
+		if item.status == "accepted" {
+			_, _ = tx.Exec(ctx, `UPDATE calendar_resources SET last_booked_at=now(), updated_at=now() WHERE id=$1`, item.id)
+		}
+		if item.status == "pending" {
+			recipients := []string{}
+			if strings.TrimSpace(item.approver) != "" {
+				recipients = append(recipients, item.approver)
+			}
+			recipients = append(recipients, item.delegates...)
+			s.notifyResourceApproval(ctx, tx, tenantID, eventID, item.id, item.name, userID, recipients)
 		}
 	}
 	return nil
+}
+
+// cancelRemovedResourceBookings records the removal of resources that were
+// previously attached to an event, keeping utilization history truthful.
+func (s *Server) cancelRemovedResourceBookings(ctx context.Context, tx pgx.Tx, tenantID, eventID string, keep []string, actorID string) error {
+	keepSet := map[string]bool{}
+	for _, id := range keep {
+		keepSet[id] = true
+	}
+	rows, err := tx.Query(ctx, `SELECT resource_id FROM calendar_event_resources WHERE event_id=$1`, eventID)
+	if err != nil {
+		return err
+	}
+	removed := []string{}
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && !keepSet[id] {
+			removed = append(removed, id)
+		}
+	}
+	rows.Close()
+	for _, id := range removed {
+		_, _ = tx.Exec(ctx, `
+			INSERT INTO resource_booking_events (id, tenant_id, resource_id, event_id, status, actor_user_id)
+			VALUES ($1,$2,$3,$4,'cancelled',NULLIF($5,'')::uuid)
+		`, newID("resbooking"), tenantID, id, eventID, actorID)
+	}
+	return nil
+}
+
+func (s *Server) notifyResourceApproval(ctx context.Context, tx pgx.Tx, tenantID, eventID, resourceID, resourceName, actorID string, userIDs []string) {
+	seen := map[string]bool{}
+	for _, userID := range userIDs {
+		userID = strings.TrimSpace(userID)
+		if userID == "" || seen[userID] {
+			continue
+		}
+		seen[userID] = true
+		title := truncate("Resource approval: "+resourceName, 240)
+		_, _ = tx.Exec(ctx, `
+			INSERT INTO public.mail_notifications (id, tenant_id, user_id, kind, title, body, detail, actor_user_id)
+			SELECT $1,$2,$3,'resource_approval',$4,COALESCE(e.title,'Calendar event'),
+			       'Event ' || $5 || ' · resource ' || $6, NULLIF($7,'')::uuid
+			FROM public.calendar_events e WHERE e.id=$5
+			  AND NOT EXISTS (
+			    SELECT 1 FROM public.mail_notifications n
+			    WHERE n.user_id=$3 AND n.kind='resource_approval'
+			      AND n.detail LIKE '%' || $5 || '%' AND n.title=$4
+			  )
+		`, newID("notification"), tenantID, userID, title, eventID, resourceID, actorID)
+	}
 }
 
 func (s *Server) replaceCalendarAttendees(ctx context.Context, tx pgx.Tx, eventID string, attendees []string, names map[string]string, organizer userRecord, organizerEmail string, resetResponses bool) error {
