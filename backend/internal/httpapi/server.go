@@ -21,6 +21,7 @@ import (
 
 	"github.com/CryptRoute/Alt8Mail/backend/internal/auth"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/config"
+	"github.com/CryptRoute/Alt8Mail/backend/internal/connectorcrypto"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/enterprise"
 	serveri18n "github.com/CryptRoute/Alt8Mail/backend/internal/i18n"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/licensing"
@@ -62,6 +63,7 @@ type Server struct {
 	reportStateMu        sync.Mutex
 	reportWorkersStarted bool
 	reportWake           chan struct{}
+	connectorKey         string
 	webAuthn             *webauthn.WebAuthn
 	realtime             *realtimeHub
 	avatarMu             sync.Mutex
@@ -154,6 +156,7 @@ func New(opts Options) *Server {
 		realtime:        newRealtimeHub(),
 		avatarCache:     map[string]senderAvatarCacheEntry{},
 		licenseNow:      time.Now,
+		connectorKey:    connectorcrypto.LoadKey(opts.Config.ConnectorSecret, opts.Config.ConnectorSecretFile),
 	}
 	if bundle, err := serveri18n.New(); err != nil {
 		if opts.Logger != nil {

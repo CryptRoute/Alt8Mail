@@ -53,6 +53,9 @@ phase_system() {
   CONTROL_SESSION_SECRET="$(read_or_create_secret "$A8M_SECRETS_DIR/control_session_secret" 32)"
   CONTROL_CSRF_SECRET="$(read_or_create_secret "$A8M_SECRETS_DIR/control_csrf_secret" 32)"
   CONTROL_SECRET_KEY="$(read_or_create_secret "$A8M_SECRETS_DIR/control_secret_key" 32)"
+  # Shared by the admin API (seal) and System Control (open) so connector
+  # SMTP credentials are never stored under either service's session key.
+  read_or_create_secret "$A8M_SECRETS_DIR/connector_secret" 32 >/dev/null
   IMAP_MASTER_PASSWORD="$(read_or_create_secret "$A8M_SECRETS_DIR/imap_master_password" 32)"
   OWNER_WEB_PASSWORD="$(read_or_create_secret "$A8M_SECRETS_DIR/owner_web_password" 24)"
   OWNER_MAIL_PASSWORD="$(read_or_create_secret "$A8M_SECRETS_DIR/owner_mail_password" 32)"

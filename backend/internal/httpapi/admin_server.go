@@ -145,6 +145,7 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	s.registerAdminTraceRoutes(mux)
 	s.registerAdminReportRoutes(mux)
 	s.registerAdminRuleRoutes(mux)
+	s.registerAdminConnectorRoutes(mux)
 	mux.HandleFunc("POST /users", s.adminRequirePermission("users.create", s.adminCreateUser))
 	mux.HandleFunc("GET /users/{id}", s.adminRequirePermission("users.read", s.adminGetUser))
 	mux.HandleFunc("PATCH /users/{id}", s.adminRequirePermission("users.update", s.adminUpdateUser))

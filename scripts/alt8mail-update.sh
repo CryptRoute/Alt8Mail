@@ -535,6 +535,19 @@ switch_release "$TARGET_RELEASE"
 # token file itself may be absent, which is OSS mode), and normalize an
 # existing token so the unprivileged webmail can read the Control-uploaded file
 # after the restart.
+# Connector SMTP credentials share one key file between the admin API and
+# System Control. Existing hosts predate this file; create it before the
+# service restart so enabling an authenticated connector never fails on a
+# fresh update.
+CONNECTOR_SECRET_FILE=/opt/a8m/secrets/connector_secret
+install -d -m 0700 -o a8m -g a8m /opt/a8m/secrets
+if [[ ! -s "$CONNECTOR_SECRET_FILE" ]]; then
+  (umask 077; openssl rand -hex 32 >"$CONNECTOR_SECRET_FILE")
+  chown a8m:a8m "$CONNECTOR_SECRET_FILE" 2>/dev/null || true
+  chmod 0600 "$CONNECTOR_SECRET_FILE"
+  log "created shared connector secret file"
+fi
+
 APP_ENV_FILE=/etc/a8m/app.env
 CONTROL_ENV_FILE=/etc/a8m/control.env
 if [[ -f "$APP_ENV_FILE" && -f "$CONTROL_ENV_FILE" ]]; then

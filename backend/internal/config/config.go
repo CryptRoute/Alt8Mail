@@ -11,21 +11,22 @@ import (
 )
 
 type Config struct {
-	Env                   string
-	Listen                string
-	PublicURL             string
-	MailDomain            string
-	MailHostname          string
-	MaildirBase           string
-	DKIMDir               string
-	DKIMSelectorMap       string
-	LocalDomainsMap       string
-	PublicDir             string
-	UploadDir             string
-	ReportDir             string
-	ReportRetentionDays   int
-	FlowdListen           string
-	FlowdMaxBodyMB        int
+	Env                 string
+	Listen              string
+	PublicURL           string
+	MailDomain          string
+	MailHostname        string
+	MaildirBase         string
+	DKIMDir             string
+	DKIMSelectorMap     string
+	LocalDomainsMap     string
+	PublicDir           string
+	UploadDir           string
+	ReportDir           string
+	ReportRetentionDays int
+	FlowdListen         string
+	FlowdMaxBodyMB      int
+
 	DatabaseURL           string
 	DBMaxConns            int32
 	MemoryLimitMB         int
@@ -66,6 +67,7 @@ type Config struct {
 	IMAPMasterPassword    string
 	IMAPTLSName           string
 	SMTPAddr              string
+	SMTPInboundAddr       string
 	SMTPTLSName           string
 	ManageSieveAddr       string
 	ManageSieveTLSName    string
@@ -162,6 +164,12 @@ type Config struct {
 	LicenseUsageURL      string
 	LicenseUsageToken    string
 	LicenseUsageInterval time.Duration
+
+	// ConnectorSecret seals SMTP credentials for tenant connectors. It is
+	// shared with System Control through a dedicated file, not with either
+	// service's session secret.
+	ConnectorSecret     string
+	ConnectorSecretFile string
 }
 
 func Load() (Config, error) {
@@ -182,6 +190,8 @@ func Load() (Config, error) {
 		ReportRetentionDays:         envInt("ALT8MAIL_REPORT_RETENTION_DAYS", 30),
 		FlowdListen:                 env("ALT8MAIL_FLOWD_LISTEN", "127.0.0.1:11331"),
 		FlowdMaxBodyMB:              envInt("ALT8MAIL_FLOWD_MAX_BODY_MB", 8),
+		ConnectorSecret:             strings.TrimSpace(os.Getenv("ALT8MAIL_CONNECTOR_SECRET")),
+		ConnectorSecretFile:         env("ALT8MAIL_CONNECTOR_SECRET_FILE", "/opt/a8m/secrets/connector_secret"),
 		RedisAddr:                   env("ALT8MAIL_REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword:               os.Getenv("ALT8MAIL_REDIS_PASSWORD"),
 		SessionSecret:               os.Getenv("ALT8MAIL_SESSION_SECRET"),
@@ -228,6 +238,7 @@ func Load() (Config, error) {
 		IMAPMasterUser:              os.Getenv("ALT8MAIL_IMAP_MASTER_USER"),
 		IMAPTLSName:                 env("ALT8MAIL_IMAP_TLS_NAME", "mail.a8m.test"),
 		SMTPAddr:                    env("ALT8MAIL_SMTP_ADDR", "127.0.0.1:587"),
+		SMTPInboundAddr:             env("ALT8MAIL_SMTP_INBOUND_ADDR", "127.0.0.1:25"),
 		SMTPTLSName:                 env("ALT8MAIL_SMTP_TLS_NAME", "mail.a8m.test"),
 		ManageSieveAddr:             env("ALT8MAIL_MANAGESIEVE_ADDR", "127.0.0.1:4190"),
 		MailCAFile:                  os.Getenv("ALT8MAIL_MAIL_CA_FILE"),
@@ -388,6 +399,14 @@ func Load() (Config, error) {
 	}
 	if cfg.DemoMode && (cfg.DemoEmail == "" || cfg.DemoPassword == "" || cfg.DemoUserEmail == "") {
 		return Config{}, fmt.Errorf("ALT8MAIL_DEMO_EMAIL, ALT8MAIL_DEMO_PASSWORD and ALT8MAIL_DEMO_USER_EMAIL are required when demo mode is on")
+	}
+	if cfg.ConnectorSecret == "" {
+		// A missing file is not fatal: deployments without SMTP AUTH
+		// connectors keep working. The connector API surfaces a clear error
+		// only when a credential actually needs sealing.
+		if raw, err := os.ReadFile(cfg.ConnectorSecretFile); err == nil {
+			cfg.ConnectorSecret = strings.TrimSpace(string(raw))
+		}
 	}
 	return cfg, nil
 }

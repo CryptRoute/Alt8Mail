@@ -98,6 +98,12 @@ func (s *Server) policyDecision(ctx context.Context, attrs map[string]string) st
 	if blocked, reason := s.storageGuardForEmail(ctx, recipient); blocked {
 		return "action=DEFER 4.3.1 " + reason
 	}
+	// Inbound partner connectors are checked before the unauthenticated
+	// external short-circuit below: their whole purpose is to authorize a
+	// narrow set of external IPs and sender domains.
+	if response, matched := s.connectorPolicyDecision(ctx, attrs); matched {
+		return response
+	}
 	clientIP := net.ParseIP(attrs["client_address"])
 	authenticated := strings.TrimSpace(attrs["sasl_username"]) != ""
 	localClient := clientIP != nil && (clientIP.IsLoopback() || clientIP.IsPrivate())

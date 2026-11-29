@@ -39,6 +39,7 @@ func (s *Server) Start(ctx context.Context) {
 	}
 
 	go s.runStorageSampler(ctx)
+	go s.runConnectorReconciler(ctx)
 	go s.runStorageFinalizer(ctx)
 	go s.runStorageUsageScheduler(ctx)
 	go s.runStorageForecastMonitor(ctx)

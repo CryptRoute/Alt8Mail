@@ -247,6 +247,11 @@ narrow `ReadWritePaths` allowlist. Treat access to port 8808 as root-equivalent.
 - Smarthost relay with mode-0600 secret handling and a test send.
 - Outbound IP registry and per-sender routing rendered into
   `sender_transport`/`master.cf`, with removal support.
+- Tenant connector state: Control renders validated outbound connector
+  transport maps and applies inbound connector allowlists through the SMTP
+  policy service. Connector credentials are sealed under the shared
+  `/opt/a8m/secrets/connector_secret` key, never under the Control panel's own
+  session material.
 - Deliverability dashboard from ingested events (sent, delivered, bounced,
   deferred) by domain and sender.
 - DNSBL checks, blocklist scheduling and suppression maps in both directions.
@@ -461,6 +466,7 @@ The installer:
 | `CONTROL_SMTP_ADDR` | `127.0.0.1:25` | Local SMTP test path |
 | `CONTROL_POLICY_LISTEN` | `127.0.0.1:10040` | Postfix policy daemon |
 | `CONTROL_FLOWD_LISTEN` | `127.0.0.1:11331` | Transport-rule milter registered before Rspamd |
+| `CONTROL_CONNECTOR_SECRET_FILE` | `/opt/a8m/secrets/connector_secret` | Shared key that opens tenant connector SMTP passwords |
 | `CONTROL_REDIS_PASSWORD_FILE` | `/opt/a8m/secrets/redis_password` | Redis auth file; contents are never logged |
 | `CONTROL_INGEST_INTERVAL` | `8s` | Mail-log polling interval |
 | `CONTROL_HEALTH_INTERVAL` | `15s` | Service-monitor interval |
@@ -665,6 +671,8 @@ It manages:
 - Postfix alias maps/views;
 - suppression maps and restriction classes;
 - relay and sender-dependent transport;
+- tenant connector transport maps, per-connector master.cf transports and
+  SASL/certificate files (see `docs/CONNECTORS.md`);
 - the policy-daemon Postfix stanza;
 - SASL password maps when a relay is configured.
 

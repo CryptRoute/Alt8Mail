@@ -120,6 +120,15 @@ func (s *Server) configDrift(ctx context.Context) []string {
 	if !s.dkimSelectorMapPresent() {
 		drift = append(drift, "Rspamd DKIM selector map is missing")
 	}
+	var connectorErrors int
+	_ = s.db.QueryRow(ctx, `
+		SELECT count(*) FROM public.mail_connectors c
+		LEFT JOIN control.mail_connector_state st ON st.connector_id=c.id
+		WHERE c.enabled AND (st.status IS NULL OR st.status='error')
+	`).Scan(&connectorErrors)
+	if connectorErrors > 0 {
+		drift = append(drift, fmt.Sprintf("%d enabled connectors have not been applied or failed to apply", connectorErrors))
+	}
 	if len(drift) == 0 {
 		drift = append(drift, "No drift detected")
 	}
@@ -241,6 +250,12 @@ func (s *Server) performConfigSync(ctx context.Context, actorID, trigger string)
 	changed, err = s.writeSenderTransport(ctx)
 	if err != nil {
 		warnings = append(warnings, "Sender transport: "+err.Error())
+	} else if changed {
+		filesChanged++
+	}
+	changed, err = s.syncConnectorConfig(ctx)
+	if err != nil {
+		warnings = append(warnings, "Connectors: "+err.Error())
 	} else if changed {
 		filesChanged++
 	}

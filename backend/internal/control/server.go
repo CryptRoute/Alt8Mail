@@ -44,6 +44,12 @@ type Server struct {
 	storageHealthMu     sync.Mutex
 	storageHealthCache  map[string]storageDiskHealthCache
 
+	connectorMu       sync.Mutex
+	connectorPolicyMu sync.Mutex
+	connectorPolicy   *connectorPolicySnapshot
+	connectorPolicyAt time.Time
+	connectorWarned   sync.Map
+
 	// Test seams. Production leaves these nil; tests replace the session,
 	// audit sink and seat counter so handlers can run without PostgreSQL.
 	sessionLoader     func(*http.Request) (*sessionRecord, error)

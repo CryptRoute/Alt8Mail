@@ -56,6 +56,8 @@ type Config struct {
 	SMTPAddr              string
 	PolicyListen          string
 	FlowdListen           string
+	ConnectorSecret       string
+	ConnectorSecretFile   string
 	RedisAddr             string
 	RedisPasswordFile     string
 	OfficeAgentURL        string
@@ -129,6 +131,8 @@ func LoadConfig() (Config, error) {
 		SMTPAddr:             env("CONTROL_SMTP_ADDR", "127.0.0.1:25"),
 		PolicyListen:         env("CONTROL_POLICY_LISTEN", "127.0.0.1:10040"),
 		FlowdListen:          env("CONTROL_FLOWD_LISTEN", "127.0.0.1:11331"),
+		ConnectorSecret:      strings.TrimSpace(os.Getenv("CONTROL_CONNECTOR_SECRET")),
+		ConnectorSecretFile:  env("CONTROL_CONNECTOR_SECRET_FILE", "/opt/a8m/secrets/connector_secret"),
 		RedisAddr:            env("CONTROL_REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPasswordFile:    env("CONTROL_REDIS_PASSWORD_FILE", "/opt/a8m/secrets/redis_password"),
 		OfficeAgentURL:       strings.TrimRight(env("CONTROL_OFFICE_AGENT_URL", "http://127.0.0.1:8098"), "/"),
@@ -158,6 +162,11 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("CONTROL_DATABASE_URL is required")
+	}
+	if cfg.ConnectorSecret == "" {
+		if raw, err := os.ReadFile(cfg.ConnectorSecretFile); err == nil {
+			cfg.ConnectorSecret = strings.TrimSpace(string(raw))
+		}
 	}
 	if len(cfg.SessionSecret) < 32 || len(cfg.CSRFSecret) < 32 || len(cfg.SecretKey) < 32 {
 		return cfg, fmt.Errorf("CONTROL_SESSION_SECRET, CONTROL_CSRF_SECRET and CONTROL_SECRET_KEY must each be at least 32 characters")
