@@ -102,6 +102,7 @@ function traceDirectionLabel(value) {
 }
 
 async function renderTrace() {
+  const token = state.renderToken;
   loading("Message trace");
   try {
     const [settings, defaults, custom, autosaved] = await Promise.all([
@@ -110,6 +111,7 @@ async function renderTrace() {
       api("mail-flow/queries?scope=custom").catch(() => ({ queries: [] })),
       api("mail-flow/queries?scope=autosaved").catch(() => ({ queries: [] }))
     ]);
+    if (token !== state.renderToken) return;
     traceState.settings = settings || traceState.settings;
     traceState.queries.default = defaults.queries || [];
     traceState.queries.custom = custom.queries || [];
@@ -117,10 +119,11 @@ async function renderTrace() {
     traceState.queries.downloadable = [];
     traceState.tab = traceState.tab || "default";
     paintTraceView();
-  } catch (error) { viewError(error); }
+  } catch (error) { if (token === state.renderToken) viewError(error); }
 }
 
 function paintTraceView() {
+  if (state.view !== "trace") return;
   const settings = traceState.settings || {};
   $("#viewRoot").innerHTML = `
     <div class="view-head"><div><h1>Message trace</h1><p>Follow every message from receipt through policies, queueing and delivery.</p></div>
@@ -130,7 +133,7 @@ function paintTraceView() {
       ${traceTabButton("default", "Default queries")}${traceTabButton("custom", "Custom queries")}${traceTabButton("autosaved", "Autosaved queries")}${traceTabButton("downloadable", "Downloadable reports")}
     </div>
     <div class="trace-retention">
-      <span>${icon("clock")}Retention: <b>${Number(settings.retentionDays || 10)} days</b> · events older than ${esc(settings.retentionCutoff || "the retention cutoff")} are removed</span>
+      <span>${icon("clock")}Retention: ${Number(settings.retentionDays || 10)} days · events older than ${esc(settings.retentionCutoff || "the retention cutoff")} are removed</span>
       ${can("mailflow.manage") ? `<button class="link-btn" type="button" data-trace-retention>Change</button>` : ""}
     </div>
     <div id="traceQueryPanel"></div>
@@ -264,7 +267,7 @@ function renderTraceRows() {
     renderTracePagination();
     return;
   }
-  body.innerHTML = events.map((event) => `<tr class="clickable" data-trace-row="${esc(event.id)}">
+  body.innerHTML = events.map((event) => `<tr class="clickable" tabindex="0" data-trace-row="${esc(event.id)}">
     <td class="trace-time">${esc(formatDate(event.eventAt, { time: true }))}</td>
     <td><span class="trace-address">${esc(event.sender || "—")}</span></td>
     <td><span class="trace-address">${esc(event.recipient || "—")}</span></td>

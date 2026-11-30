@@ -53,14 +53,17 @@ async function loadResourceList() {
 }
 
 async function renderResources() {
+  const token = state.renderToken;
   loading("Resources");
   try {
     await loadResourceList();
+    if (token !== state.renderToken) return;
     paintResourceView();
-  } catch (error) { viewError(error); }
+  } catch (error) { if (token === state.renderToken) viewError(error); }
 }
 
 function paintResourceView() {
+  if (state.view !== "resources") return;
   $("#viewRoot").innerHTML = `
     <div class="view-head"><div><h1>Resources</h1><p>Rooms and equipment people can book from their Alt8Mail calendar.</p></div>
       ${can("resources.manage") ? `<div class="view-actions"><button class="btn secondary" type="button" data-resource-new="equipment">${icon("plus")}Add an equipment resource</button><button class="btn primary" type="button" data-resource-new="room">${icon("plus")}Add a room resource</button></div>` : ""}
@@ -133,7 +136,7 @@ function resourceRowsEmptyMarkup() {
 function resourceRowMarkup(resource) {
   const usage = resource.utilization || {};
   const percent = Math.max(0, Math.min(100, Number(usage.percent || 0)));
-  return `<tr class="clickable" data-resource-row="${esc(resource.id)}">
+  return `<tr class="clickable" tabindex="0" data-resource-row="${esc(resource.id)}">
     <td class="resource-check"><input type="checkbox" data-resource-select="${esc(resource.id)}" ${resourceState.selected.has(resource.id) ? "checked" : ""} aria-label="Select ${esc(resource.name)}"></td>
     <td><div class="resource-name"><span class="entity-icon">${icon(resourceIcon(resource.kind))}</span><div><b>${esc(resource.name)}</b><small>${esc(resource.email)}</small></div></div></td>
     <td>${esc(resourceLabel(resource.kind))}</td>

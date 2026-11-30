@@ -61,7 +61,16 @@
 
   function buildPatterns(map) {
     var result = [];
-    Object.keys(map).forEach(function (source) {
+    // Prefer the pattern with the most literal text. Generic shapes such as
+    // "{name} removed" must not swallow a full sentence that ends in
+    // "removed", and the longer pagination pattern must beat
+    // "Page {page} of {pages}".
+    var specificity = function (source) {
+      return source.replace(/\{[A-Za-z0-9_]+\}/g, "").length;
+    };
+    Object.keys(map).sort(function (left, right) {
+      return specificity(right) - specificity(left) || right.length - left.length;
+    }).forEach(function (source) {
       if (source.indexOf("{") === -1) return;
       var names = [];
       var escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -114,7 +123,7 @@
 
   function t(value, vars) { return translateValue(value, vars); }
 
-  var SKIP = "[data-i18n-ignore],script,style,code,pre,textarea,svg,.mono,.code,.code-block,.terminal,.xterm,.log,.log-line,.detail-row b,.kv-grid dd,[contenteditable='true']";
+  var SKIP = "[data-i18n-ignore],script,style,code,pre,textarea,svg,.mono,.code,.code-block,.terminal,.xterm,.log,.log-line,.detail-row b:not(.i18n-translate),.kv-grid dd,[contenteditable='true']";
   var ATTRIBUTES = ["placeholder", "title", "aria-label", "alt"];
 
   function closestSkip(node) {

@@ -362,6 +362,9 @@ const enterpriseViewTitles = { "team-inboxes": "Team inboxes", provisioning: "Pr
 
 function route() {
   if (!state.admin) return;
+  // Invalidate in-flight feature renders. A slow API response must not paint
+  // over the view the user navigated to while it was loading.
+  state.renderToken = (state.renderToken || 0) + 1;
   const raw = (location.hash || "#/overview").replace(/^#\//, "").split("?")[0];
   const parts = raw.split("/").filter(Boolean);
   let view = parts[0] || "overview";
@@ -4120,7 +4123,30 @@ function showRecoveryCodes(codes) {
 /* ------------------------------------------------------------
    Modal / drawer / dialogs
 ------------------------------------------------------------ */
+let modalReturnFocus = null;
+let drawerReturnFocus = null;
+
+function dialogFocusables(container) {
+  return $$("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])", container)
+    .filter((element) => element.getClientRects().length && !element.hidden);
+}
+
+function trapDialogFocus(container, event) {
+  const focusables = dialogFocusables(container);
+  if (!focusables.length) { event.preventDefault(); container.focus(); return; }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function openModal({ title, subtitle = "", body = "", footer = "", wide = false, onMount = null }) {
+  if (!$(".modal")) modalReturnFocus = document.activeElement;
   $("#modalRoot").innerHTML = `<div class="modal-backdrop" data-modal-backdrop><div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-head"><div class="modal-title"><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div><button class="icon-button modal-close" data-modal-close aria-label="Close">${icon("x")}</button></div><div class="modal-body">${body}</div>${footer ? `<div class="modal-foot">${footer}</div>` : ""}</div></div>`;
   $$("[data-modal-close]").forEach((button) => button.addEventListener("click", closeModal));
   $("[data-modal-backdrop]")?.addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModal(); });
@@ -4128,7 +4154,12 @@ function openModal({ title, subtitle = "", body = "", footer = "", wide = false,
   setTimeout(() => ($(".modal-body input, .modal-body select, .modal-body textarea") || $("[data-modal-close]"))?.focus(), 60);
 }
 
-function closeModal() { $("#modalRoot").innerHTML = ""; }
+function closeModal() {
+  $("#modalRoot").innerHTML = "";
+  const previous = modalReturnFocus;
+  modalReturnFocus = null;
+  if (previous && previous.isConnected) setTimeout(() => previous.focus(), 20);
+}
 
 function confirmDialog(title, message, confirm = "Continue", danger = false) {
   return new Promise((resolve) => {
@@ -4142,6 +4173,30 @@ function confirmDialog(title, message, confirm = "Continue", danger = false) {
     $("[data-confirm-ok]")?.addEventListener("click", () => { closeModal(); resolve(true); });
   });
 }
+
+function installDialogObservers() {
+  const drawerRoot = $("#drawerRoot");
+  if (!drawerRoot || drawerRoot.dataset.a11yBound === "1") return;
+  drawerRoot.dataset.a11yBound = "1";
+  new MutationObserver((records) => {
+    records.forEach((record) => {
+      const addedDrawer = Array.from(record.addedNodes).find((node) => node.nodeType === Node.ELEMENT_NODE && node.matches?.(".drawer"));
+      if (addedDrawer) {
+        if (!drawerReturnFocus) drawerReturnFocus = document.activeElement;
+        addedDrawer.setAttribute("tabindex", "-1");
+        setTimeout(() => addedDrawer.focus(), 20);
+      }
+      const removedDrawer = Array.from(record.removedNodes).find((node) => node.nodeType === Node.ELEMENT_NODE && node.matches?.(".drawer"));
+      if (removedDrawer && drawerReturnFocus && !drawerRoot.querySelector(".drawer")) {
+        const previous = drawerReturnFocus;
+        drawerReturnFocus = null;
+        if (previous.isConnected) setTimeout(() => previous.focus(), 20);
+      }
+    });
+  }).observe(drawerRoot, { childList: true });
+}
+installDialogObservers();
+
 
 /* ------------------------------------------------------------
    Global events
@@ -4218,7 +4273,35 @@ bindPaletteResults();
 
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openCommandPalette(); }
-  if (event.key === "Escape") { closeCommandPalette(); }
+  if (event.key === "Escape") {
+    closeCommandPalette();
+    const modal = $(".modal");
+    if (modal) {
+      event.preventDefault();
+      const cancel = modal.querySelector("[data-confirm-cancel]");
+      if (cancel) cancel.click(); else closeModal();
+      return;
+    }
+    const drawer = $("#drawerRoot .drawer");
+    if (drawer) {
+      event.preventDefault();
+      const close = drawer.querySelector("button[data-drawer-close],button[data-rule-drawer-close],button[data-connector-drawer-close],button[data-resource-drawer-close],button[data-report-panel-close],button[data-trace-detail-close],button[data-trace-panel-close]") || drawer.querySelector(".drawer-head .icon-button") || drawer.querySelector(".drawer-foot button");
+      if (close) close.click();
+      return;
+    }
+  }
+  if (event.key === "Tab") {
+    const scope = $(".modal") || $("#drawerRoot .drawer");
+    if (scope) trapDialogFocus(scope, event);
+  }
+  if (event.key === "Enter" || event.key === " ") {
+    if (event.target.closest?.("button,input,select,textarea,a,[contenteditable='true']")) return;
+    const row = event.target.closest?.("tr.clickable[tabindex]");
+    if (row) {
+      event.preventDefault();
+      row.click();
+    }
+  }
 });
 
 /* Delegated clicks */

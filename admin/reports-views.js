@@ -42,6 +42,7 @@ function reportLocalInput(date) {
 }
 
 async function renderReports() {
+  const token = state.renderToken;
   loading("Mail reports");
   try {
     const [catalogData, runsData, schedulesData] = await Promise.all([
@@ -49,6 +50,7 @@ async function renderReports() {
       api("reports/runs?page=" + reportsState.page + "&limit=" + reportsState.limit),
       api("reports/schedules").catch(() => ({ schedules: [] }))
     ]);
+    if (token !== state.renderToken) return;
     reportsState.catalog = catalogData.reports || [];
     reportsState.categories = catalogData.categories || [];
     reportsState.retentionDays = Number(catalogData.retentionDays || 30);
@@ -60,11 +62,12 @@ async function renderReports() {
     paintReports();
     scheduleReportsPoll();
   } catch (error) {
-    viewError(error);
+    if (token === state.renderToken) viewError(error);
   }
 }
 
 function paintReports() {
+  if (state.view !== "reports") return;
   if (!["catalog", "history", "schedules"].includes(reportsState.tab)) reportsState.tab = "catalog";
   const activeRuns = reportsState.runs.filter((run) => ["queued", "running"].includes(run.status)).length;
   $("#viewRoot").innerHTML = `
@@ -155,7 +158,7 @@ function reportHistoryRows() {
     return `<tr><td colspan="7"><div class="empty">${icon("list")}<h3>No report runs yet</h3><p>Run a report from the catalog. Queued and running reports update here automatically.</p></div></td></tr>`;
   }
   return reportsState.runs.map((run) => `
-    <tr class="clickable" data-report-view="${esc(run.id)}">
+    <tr class="clickable" tabindex="0" data-report-view="${esc(run.id)}">
       <td><b>${esc(run.reportName)}</b><div class="cell-sub">${esc(String(run.format || "").toUpperCase())}${run.scheduleId ? " · scheduled" : ""}</div></td>
       <td>${reportStatusBadge(run.status)}${run.error ? `<div class="cell-sub" title="${esc(run.error)}">${esc(run.error.length > 60 ? run.error.slice(0, 60) + "…" : run.error)}</div>` : ""}</td>
       <td>${run.status === "completed" ? Number(run.rowCount || 0).toLocaleString() : "—"}${run.artifactBytes ? `<div class="cell-sub">${formatBytes(run.artifactBytes)}</div>` : ""}</td>

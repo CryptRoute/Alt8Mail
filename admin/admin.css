@@ -1081,7 +1081,7 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
 .connector-table td { vertical-align: middle; }
 .connector-table td:nth-child(2) { min-width: 210px; }
 .connector-cell-text { display: block; max-width: 300px; font-size: 11px; line-height: 1.4; }
-.connector-row-actions { white-space: nowrap; text-align: right; }
+.connector-row-actions { white-space: nowrap; text-align: end; }
 .connector-domain-list { display: flex; flex-wrap: wrap; gap: 3px; max-width: 250px; }
 .connector-domain { display: inline-flex; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-2); color: var(--ink-2); font-size: 10px; line-height: 1.4; }
 .connector-domain.more { color: var(--muted); }
@@ -1097,11 +1097,11 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
 .connector-flow-arrow .icon { width: 18px; height: 18px; }
 .connector-flow-arrow small { color: var(--muted); font-size: 9px; text-align: center; max-width: 110px; line-height: 1.3; }
 .connector-test-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
-.connector-test-controls .input { flex: 1; min-width: 220px; }
+.connector-test-controls .input { flex: 1; min-width: 220px; direction: ltr; }
 .connector-test-detail { margin: 9px 0; padding: 10px; max-height: 170px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--ink-2); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .connector-smtp-cell { max-width: 270px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10px; }
 .connector-direction-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
-.connector-direction-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.connector-direction-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: start; }
 .connector-direction-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); background: var(--brand-soft); }
 .connector-direction-card.selected { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 1px var(--brand) inset; }
 .connector-direction-card:disabled { opacity: .8; cursor: default; }
@@ -1129,3 +1129,9 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
   .connector-table td:nth-child(2) { min-width: 160px; }
   .connector-test-controls .input { min-width: 100%; }
 }
+
+/* Keyboard focus for interactive table rows and RTL connector details */
+table.data tbody tr.clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; background: var(--surface-2); }
+[dir="rtl"] .connector-flow-arrow > .icon { transform: scaleX(-1); }
+[dir="rtl"] .connector-domain, [dir="rtl"] .connector-smtp-cell, [dir="rtl"] .connector-flow-node small { direction: ltr; unicode-bidi: isolate; text-align: inherit; }
+.modal:focus, .drawer:focus { outline: none; }

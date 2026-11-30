@@ -182,4 +182,11 @@ func TestAdminConnectorsIntegration(t *testing.T) {
 	if exists {
 		t.Fatal("connector was not deleted")
 	}
+	var auditActions int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(DISTINCT action) FROM public.admin_audit_log
+		WHERE tenant_id=$1 AND target=$2 AND action LIKE 'admin.mail_connector_%'
+	`, tenantA, connectorID).Scan(&auditActions); err != nil || auditActions < 4 {
+		t.Fatalf("connector audit actions = %d err=%v", auditActions, err)
+	}
 }

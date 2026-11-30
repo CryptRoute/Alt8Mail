@@ -106,13 +106,15 @@ function ruleActionLine(action) {
 }
 
 async function renderRules() {
+  const token = state.renderToken;
   loading("Transport rules");
   try {
     await loadRules();
+    if (token !== state.renderToken) return;
     bindRulesDelegation();
     paintRules();
   } catch (error) {
-    viewError(error);
+    if (token === state.renderToken) viewError(error);
   }
 }
 
@@ -126,6 +128,7 @@ async function loadRules() {
 }
 
 function paintRules() {
+  if (state.view !== "rules") return;
   const enabled = rulesState.rules.filter((rule) => rule.enabled && rule.validationState !== "unsupported").length;
   const unsupported = rulesState.rules.filter((rule) => rule.validationState === "unsupported").length;
   $("#viewRoot").innerHTML = `
@@ -173,7 +176,7 @@ function ruleRows() {
     return `<tr><td colspan="8"><div class="empty">${icon("shield")}<h3>No transport rules yet</h3><p>Add a rule or start from a template to control how mail enters and leaves your organization.</p>${can("mailflow.manage") ? `<button class="btn primary" type="button" data-rule-add>${icon("plus")}Add a rule</button>` : ""}</div></td></tr>`;
   }
   return rulesState.rules.map((rule) => `
-    <tr class="clickable" data-rule-view="${esc(rule.id)}">
+    <tr class="clickable" tabindex="0" data-rule-view="${esc(rule.id)}">
       <td>${ruleStatusBadge(rule)}</td>
       <td><b>${esc(rule.name)}</b><div class="cell-sub">${rule.stopProcessing ? "Stops processing" : "Continues to next rule"} · ${formatBytes(rule.sizeBytes || 0)}${rule.description ? " · " + esc(rule.description) : ""}</div></td>
       <td>${Number(rule.priority || 0)}</td>

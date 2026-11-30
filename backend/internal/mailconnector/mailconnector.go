@@ -152,11 +152,11 @@ func Prepare(c *Config) (errors, warnings []string) {
 			errors = append(errors, "Certificate PEM is not a valid X.509 certificate bundle")
 		}
 	}
-	if len(c.NewSecret) > 0 && (strings.ContainsAny(c.NewSecret, "\r\n") || len(c.NewSecret) > 1024) {
-		errors = append(errors, "SMTP password cannot contain newlines or exceed 1024 characters")
+	if len(c.NewSecret) > 0 && (strings.ContainsAny(c.NewSecret, string([]byte{13, 10})) || len(c.NewSecret) > 1024 || strings.IndexByte(c.NewSecret, 0) >= 0) {
+		errors = append(errors, "SMTP password cannot contain newlines or NUL bytes, or exceed 1024 characters")
 	}
-	if c.AuthType == AuthBasic && strings.ContainsAny(c.Username, ":\r\n") {
-		errors = append(errors, "SMTP username cannot contain a colon or newline")
+	if c.AuthType == AuthBasic && (len(c.Username) > 255 || strings.ContainsRune(c.Username, ':') || strings.IndexByte(c.Username, 13) >= 0 || strings.IndexByte(c.Username, 10) >= 0 || hasControl(c.Username)) {
+		errors = append(errors, "SMTP username must be 255 characters or fewer and cannot contain a colon or control character")
 	}
 	return errors, warnings
 }

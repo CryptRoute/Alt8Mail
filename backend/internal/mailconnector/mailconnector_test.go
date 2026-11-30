@@ -173,3 +173,18 @@ func TestPrepareRejectsPrivateKeyInCertificateField(t *testing.T) {
 		t.Fatalf("private key accepted: %v", errors)
 	}
 }
+
+func TestPrepareRejectsControlCharactersInCredentials(t *testing.T) {
+	config := validOutbound()
+	config.NewSecret = "secret\x00value"
+	errors, _ := Prepare(&config)
+	if !containsError(errors, "NUL") {
+		t.Fatalf("NUL password accepted: %v", errors)
+	}
+	config = validOutbound()
+	config.Username = "user\tname"
+	errors, _ = Prepare(&config)
+	if !containsError(errors, "control character") {
+		t.Fatalf("control character in username accepted: %v", errors)
+	}
+}

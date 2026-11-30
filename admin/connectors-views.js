@@ -74,15 +74,17 @@ function connectorSecuritySummary(connector) {
 }
 
 async function renderConnectors() {
+  const token = state.renderToken;
   connectorsState.detail = null;
   $("#drawerRoot").innerHTML = "";
   loading("Connectors");
   try {
     await loadConnectors();
+    if (token !== state.renderToken) return;
     bindConnectorsDelegation();
     paintConnectors();
   } catch (error) {
-    viewError(error);
+    if (token === state.renderToken) viewError(error);
   }
 }
 
@@ -97,6 +99,7 @@ async function loadConnectors() {
 }
 
 function paintConnectors() {
+  if (state.view !== "connectors") return;
   const outbound = connectorsState.connectors.filter((item) => item.direction === "outbound").length;
   const inbound = connectorsState.connectors.filter((item) => item.direction === "inbound").length;
   const invalid = connectorsState.connectors.filter((item) => item.validationState === "invalid").length;
@@ -153,7 +156,7 @@ function connectorRows() {
     return `<tr><td colspan="8"><div class="empty">${icon("plug")}<h3>No connectors yet</h3><p>Add an outbound smart host for a partner domain, or let a partner deliver mail from an allowlisted IP range.</p>${can("mailflow.manage") ? `<button class="btn primary" type="button" data-connector-add>${icon("plus")}Add a connector</button>` : ""}</div></td></tr>`;
   }
   return connectorsState.connectors.map((connector) => `
-    <tr class="clickable" data-connector-view="${esc(connector.id)}">
+    <tr class="clickable" tabindex="0" data-connector-view="${esc(connector.id)}">
       <td>${connectorStateBadge(connector)}</td>
       <td><b>${esc(connector.name)}</b><div class="cell-sub">${esc(connector.useCase || connectorTypeLabel(connector.direction === "outbound" ? connector.targetType : connector.sourceType))}</div></td>
       <td>${connectorDirectionBadge(connector)}</td>
@@ -277,16 +280,16 @@ function drawConnectorDrawer(data) {
         </div>
         <div class="detail-list">
           <div class="detail-row"><span>Use case</span><b>${esc(connector.useCase || "—")}</b></div>
-          <div class="detail-row"><span>Domains</span><b>${esc((connector.domains || []).join(", "))}</b></div>
+          <div class="detail-row"><span>Domains</span><b><bdi>${esc((connector.domains || []).join(", "))}</bdi></b></div>
           ${isOutbound
-            ? `<div class="detail-row"><span>Smart host</span><b>${esc(connector.smartHost || "—")}:${Number(connector.port || 0)}</b></div>
-               <div class="detail-row"><span>Authentication</span><b>${connector.authType === "basic" ? `SMTP AUTH · ${esc(connector.username || "")} · ${connector.hasSecret ? "password stored" : "no password"}` : "None"}</b></div>`
-            : `<div class="detail-row"><span>Allowed IPs</span><b>${esc((connector.allowedIps || []).join(", ") || "—")}</b></div>`}
-          <div class="detail-row"><span>TLS policy</span><b>${esc(connectorTLSLabel(connector.tlsMode))}</b></div>
+            ? `<div class="detail-row"><span>Smart host</span><b><bdi>${esc(connector.smartHost || "—")}:${Number(connector.port || 0)}</bdi></b></div>
+               <div class="detail-row"><span>Authentication</span><b class="i18n-translate"><bdi>${connector.authType === "basic" ? `SMTP AUTH · ${esc(connector.username || "")} · ${connector.hasSecret ? "password stored" : "no password"}` : "None"}</bdi></b></div>`
+            : `<div class="detail-row"><span>Allowed IPs</span><b><bdi>${esc((connector.allowedIps || []).join(", ") || "—")}</bdi></b></div>`}
+          <div class="detail-row"><span>TLS policy</span><b class="i18n-translate">${esc(connectorTLSLabel(connector.tlsMode))}</b></div>
           ${connector.tlsMode === "required_with_cert" ? `<div class="detail-row"><span>Certificate</span><b>${connector.certificateConfigured ? "Custom certificate bundle stored" : "Missing"}</b></div>` : ""}
           <div class="detail-row"><span>Priority</span><b>${Number(connector.priority || 0)}</b></div>
           <div class="detail-row"><span>Configuration updated</span><b>${connector.updatedAt ? formatDate(connector.updatedAt, { time: true }) : "—"}</b></div>
-          <div class="detail-row"><span>Last test</span><b>${connector.lastTestedAt ? `${formatDate(connector.lastTestedAt, { time: true })} · ${esc(connector.lastTestStatus || "")}` : "Never"}</b></div>
+          <div class="detail-row"><span>Last test</span><b class="i18n-translate">${connector.lastTestedAt ? `${formatDate(connector.lastTestedAt, { time: true })} · ${esc(connector.lastTestStatus || "")}` : "Never"}</b></div>
         </div>
         <div class="rule-section connector-test-section">
           <h3>Validation mail <span>${lastTest ? `last ${esc(lastTest.status)}` : "not tested"}</span></h3>
@@ -352,7 +355,7 @@ async function toggleConnector(id, enabled) {
 
 async function deleteConnector(id, connector) {
   const domains = (connector?.domains || []).join(", ") || "no domains";
-  const message = `Delete ${connector?.name || "this connector"}? Affected domains: ${domains}. Mail will immediately return to the default route or stop matching this inbound allowlist.`;
+  const message = window.A8M_I18N?.tp("Delete {name}? Affected domains: {domains}. Mail will immediately return to the default route or stop matching this inbound allowlist.", { name: connector?.name || "this connector", domains }) || `Delete ${connector?.name || "this connector"}? Affected domains: ${domains}. Mail will immediately return to the default route or stop matching this inbound allowlist.`;
   if (!(await confirmDialog("Delete connector", message, "Delete connector", true))) return;
   try {
     await api(`mail-flow/connectors/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -567,10 +570,10 @@ function connectorWizardReviewStep() {
         <div><span>Direction</span><b>${wizard.direction === "outbound" ? "Outbound" : "Inbound"}</b></div>
         <div><span>Name</span><b>${esc(wizard.name)}</b></div>
         <div><span>Use</span><b>${esc(connectorTypeLabel(wizard.direction === "outbound" ? wizard.targetType : wizard.sourceType))}</b></div>
-        <div><span>Domains</span><b>${esc(domains.join(", ") || "—")}</b></div>
-        ${wizard.direction === "outbound" ? `<div><span>Smart host</span><b>${esc(wizard.smartHost || "—")}:${Number(wizard.port || 0)}</b></div>` : `<div><span>Allowed IPs</span><b>${esc(parseConnectorList(wizard.allowedIps).join(", ") || "—")}</b></div>`}
+        <div><span>Domains</span><b><bdi>${esc(domains.join(", ") || "—")}</bdi></b></div>
+        ${wizard.direction === "outbound" ? `<div><span>Smart host</span><b><bdi>${esc(wizard.smartHost || "—")}:${Number(wizard.port || 0)}</bdi></b></div>` : `<div><span>Allowed IPs</span><b><bdi>${esc(parseConnectorList(wizard.allowedIps).join(", ") || "—")}</bdi></b></div>`}
         <div><span>TLS</span><b>${esc(connectorTLSLabel(wizard.tlsMode))}</b></div>
-        <div><span>Authentication</span><b>${wizard.direction === "outbound" && wizard.authType === "basic" ? `SMTP AUTH · ${esc(wizard.username || "username missing")} · ${wizard.secret || wizard.hasSecret ? "password set" : "password missing"}` : "None"}</b></div>
+        <div><span>Authentication</span><b><bdi>${wizard.direction === "outbound" && wizard.authType === "basic" ? `SMTP AUTH · ${esc(wizard.username || "username missing")} · ${wizard.secret || wizard.hasSecret ? "password set" : "password missing"}` : "None"}</bdi></b></div>
         <div><span>Priority</span><b>${Number(wizard.priority || 0)}</b></div>
         <div><span>Use case</span><b>${esc(wizard.useCase || "Not described")}</b></div>
       </div>
@@ -673,7 +676,7 @@ async function saveConnectorWizard() {
     const connector = data.connector;
     const testRecipient = wizard.testRecipient.trim();
     closeModal();
-    toast((wizard.id ? "Connector saved" : "Connector created" + (wizard.enabled ? "" : " as a disabled draft")) + "; changes apply within one refresh cycle");
+    toast(wizard.id ? "Connector saved; changes apply within one refresh cycle" : wizard.enabled ? "Connector created; changes apply within one refresh cycle" : "Connector created as a disabled draft; changes apply within one refresh cycle");
     await refreshConnectors();
     await openConnectorDrawer(connector.id, testRecipient);
   } catch (error) {

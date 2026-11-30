@@ -94,12 +94,14 @@ function migrationFolderValues(value) {
 }
 
 async function renderMigration() {
+  const token = state.renderToken;
   loading("Migration");
   try {
     const [batchData, endpointData] = await Promise.all([
       api(`migration/batches?status=${encodeURIComponent(migrationState.status)}&limit=100`),
       api("migration/endpoints")
     ]);
+    if (token !== state.renderToken) return;
     migrationState.batches = Array.isArray(batchData.batches) ? batchData.batches : [];
     migrationState.endpoints = Array.isArray(endpointData.endpoints) ? endpointData.endpoints : [];
     $("#viewRoot").innerHTML = `
@@ -115,7 +117,7 @@ async function renderMigration() {
     }));
     $("[data-migration-new]")?.addEventListener("click", () => openMigrationWizard());
     bindMigrationPanels();
-  } catch (error) { viewError(error); }
+  } catch (error) { if (token === state.renderToken) viewError(error); }
 }
 
 function migrationBatchPanel() {

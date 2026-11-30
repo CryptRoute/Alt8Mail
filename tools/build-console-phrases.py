@@ -1,57 +1,108 @@
 import re, glob, html, json
 
 files = (
-    ["admin/index.html", "admin/admin.js", "admin/import-views.js", "admin/users-page.js", "admin/import.js"]
+    ["admin/index.html"]
+    + glob.glob("admin/*.js")
     + glob.glob("backend/internal/control/web/*.js")
     + ["backend/internal/control/web/index.html"]
     + glob.glob("public/src/**/*.js", recursive=True)
 )
 phrases = set()
 
+# Single lowercase words that are still UI labels rather than code
+# identifiers. Without this allowlist the identifier filter below would drop
+# every one of them, leaving count chips ("connectors", "rules", "reports")
+# and common actions untranslated.
+LOWERCASE_LABELS = {
+    "save", "cancel", "close", "delete", "remove", "edit", "add", "create", "refresh",
+    "retry", "apply", "install", "connect", "configure", "details", "search", "filter",
+    "status", "enabled", "disabled", "active", "pending", "failed", "success", "error",
+    "warning", "all", "none", "yes", "no", "back", "next", "previous", "done", "copy",
+    "export", "import", "upload", "download", "preview", "open", "send", "reply",
+    "forward", "archive", "trash", "spam", "inbox", "today", "yesterday", "tomorrow",
+    "loading", "working", "overview", "settings", "account", "security",
+    "connector", "connectors", "total", "reports", "runs", "rules", "invalid", "unsupported",
+}
+
 
 def add(t):
-    t = html.unescape(t).replace("’", "'").strip()
+    t = html.unescape(t).replace("’", "'")
+    t = re.sub(r"\s+", " ", t).strip()
     if not (2 <= len(t) <= 300):
         return
     if not re.search(r"[A-Za-z]{2,}", t):
         return
     if any(c in t for c in ['"', "`", chr(92), "\n", "\r", "\t"]):
         return
-    if any(c in t for c in ["<", ">", "=", ";", "{", "}", "[", "]", "(", ")"]):
+    if any(c in t for c in ["<", ">", "=", ";", "{", "}", "[", "]"]):
+        return
+    # Parentheses are valid UI punctuation ("Utilization (30 days)"), but only
+    # when balanced and not part of a code call or CSS expression.
+    if t.count("(") != t.count(")"):
+        return
+    if re.search(r"(?:::|=>|==|\|\||&&|\$[0-9]|:not\(|var\(--)", t):
+        return
+    if re.search(r"\b(?:SELECT|INSERT|FROM|WHERE|JOIN|LIKE|LIMIT|lower|upper|count|coalesce|Boolean|parseInt)\s*\(", t, re.I):
+        return
+    if re.search(r"\b(?:function\s*\(|const\s+[A-Za-z_$]|classList\.|dataset\.)", t):
+        return
+    if re.search(r"(?:border-|background-|font-|margin-|padding-|grid-template)", t):
+        return
+    if re.search(r"\bui\.| \? .* : ", t):
+        return
+    if re.search(r"\b[a-zA-Z_][\w.]*:\s*['\"]", t):
+        return
+    if t.endswith(","):
         return
     if re.match(r"^(?:https?|www|i-|icon-|data-|aria-)", t, re.I):
+        return
+    if "%w" in t or "ILIKE $" in t:
         return
     if re.search(r"\.(js|mjs|css|html|json|png|svg|webp|woff2?)\b", t):
         return
     if re.search(
-        r"\b(?:const|let|var|return|function|class|document|window|querySelector|addEventListener|innerHTML|textContent|setAttribute|getAttribute|localStorage|sessionStorage|JSON|undefined|null|true|false|fetch|api)\b",
+        r"\b(?:document|window)\.[A-Za-z_$]|\b(?:querySelector|addEventListener|setAttribute|getAttribute|localStorage|sessionStorage|fetch)\s*\(",
         t,
     ):
         return
     if re.search(r"[a-z][A-Z]", t) and " " not in t:
         return
-    if re.match(r"^[a-z0-9_.-]+$", t):
-        return
-    if " " not in t and not t[0].isupper() and t.lower() not in {
-        "save", "cancel", "close", "delete", "remove", "edit", "add", "create", "refresh",
-        "retry", "apply", "install", "connect", "configure", "details", "search", "filter",
-        "status", "enabled", "disabled", "active", "pending", "failed", "success", "error",
-        "warning", "all", "none", "yes", "no", "back", "next", "previous", "done", "copy",
-        "export", "import", "upload", "download", "preview", "open", "send", "reply",
-        "forward", "archive", "trash", "spam", "inbox", "today", "yesterday", "tomorrow",
-        "loading", "working", "overview", "settings", "account", "security",
-    }:
-        return
+    if " " not in t and t.lower() not in LOWERCASE_LABELS:
+        if re.match(r"^[a-z0-9_.-]+$", t):
+            return
+        if not t[0].isupper():
+            return
     phrases.add(t)
 
 
 for file in files:
     source = open(file, encoding="utf-8").read()
     for match in re.finditer(r">([^<>]{2,300})<", source):
-        add(match.group(1))
+        # Text between tags often continues after an interpolation:
+        # "<button>${icon("plus")}Add a rule</button>". Drop the expression and
+        # keep complete-looking prose. Fragments that still contain the gap
+        # left by a removed value (double spaces, " · ", a dangling
+        # preposition) are covered by explicit {placeholder} patterns instead.
+        raw = match.group(1)
+        if "$" not in raw:
+            add(raw)
+            continue
+        if "  " in raw:
+            continue
+        cleaned = re.sub(r"\$\{[^}]*\}", " ", raw)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned or " · " in cleaned:
+            continue
+        if not (cleaned[0].isupper() or cleaned.lower() in LOWERCASE_LABELS):
+            continue
+        if re.search(r"\b(?:for|to|from|into|of|with|by|at|in|on|and|or)\s*[.,·]?$", cleaned, re.I):
+            continue
+        add(cleaned)
     for match in re.finditer(r"\b(?:placeholder|aria-label|title|alt)\s*=\s*[\"']([^\"']{2,240})[\"']", source):
         add(match.group(1))
-    for match in re.finditer(r"[\"']([^\"'\n]{2,240})[\"']", source):
+    for match in re.finditer(r'"([^"\n]{2,240})"', source):
+        add(match.group(1))
+    for match in re.finditer(r"'([^'\n]{2,240})'", source):
         add(match.group(1))
     # Control and administration views build most of their markup with
     # template literals. Extract the human text between tags and around
@@ -75,6 +126,40 @@ for file in glob.glob("backend/internal/httpapi/*.go") + glob.glob("backend/inte
         if re.search(r"writeError(?:Params)?\(|s\.audit\(|appendStateAudit\(|recordAdminAudit\(|insertAudit\(", line):
             for match in re.finditer(r'"([^"\n]{2,300})"', line):
                 add(match.group(1))
+
+# New enterprise-admin handlers also return user-facing errors through fail()
+# and writeJSON(). Extract their sentence-like literals so those errors reach
+# the console catalog too.
+for file in (
+    "backend/internal/httpapi/admin_connectors.go",
+    "backend/internal/httpapi/admin_rules.go",
+    "backend/internal/httpapi/admin_reports.go",
+    "backend/internal/httpapi/admin_reports_queries.go",
+    "backend/internal/httpapi/admin_reports_worker.go",
+    "backend/internal/httpapi/admin_trace.go",
+    "backend/internal/httpapi/admin_resources.go",
+):
+    try:
+        source = open(file, encoding="utf-8").read()
+    except FileNotFoundError:
+        continue
+    for match in re.finditer(r'"([^"\n]{2,300})"', source):
+        add(match.group(1))
+
+# New mailflow and connector validators surface their messages directly in the
+# admin UI. Extract sentence-like literals from those packages too so the
+# console phrase catalog can translate validation errors, not just labels.
+for pattern in (
+    "backend/internal/mailconnector/*.go",
+    "backend/internal/mailflow/*.go",
+    "backend/internal/flowd/*.go",
+):
+    for file in glob.glob(pattern):
+        if file.endswith("_test.go"):
+            continue
+        source = open(file, encoding="utf-8").read()
+        for match in re.finditer(r'"([^"\n]{2,300})"', source):
+            add(match.group(1))
 
 manual = [
     "All address books", "New message", "No recent messages.", "Recent conversations", "Choose a person",
@@ -162,6 +247,71 @@ manual = [
     "LTR · {value}", "RTL · {value}", "reviewed", "source", "available", "draft", "required fallback",
 ]
 phrases.update(manual)
+phrases.update({
+    "Fix the connector validation errors before enabling it",
+    "Fix the connector validation errors before sending a test",
+    "Enter the validation recipient at the remote organization",
+    "Add a mail domain before testing this connector",
+    "A connector with this name already exists",
+    "A connector's direction cannot be changed after creation",
+    "Connector not found",
+    "Unknown connector direction",
+    "Unknown connector status filter",
+    "Connector credential storage is not configured; install the shared connector secret file",
+    "The stored SMTP password cannot be opened; check the shared connector secret file",
+    "For an inbound connector, the validation recipient must be a mailbox or alias on one of this organization's domains",
+    "Enter the validation recipient at the remote organization",
+    "password stored", "no password", "IP allowlist", "IP allowlists",
+    "outbound on this page", "inbound on this page",
+    "Delete {name}? Affected domains: {domains}. Mail will immediately return to the default route or stop matching this inbound allowlist.",
+    "Connector saved; changes apply within one refresh cycle",
+    "Connector created; changes apply within one refresh cycle",
+    "Connector created as a disabled draft; changes apply within one refresh cycle",
+    "{count} connector", "{count} connectors",
+    "{count} outbound on this page", "{count} inbound on this page",
+    "{count} invalid", "{count} warning",
+    "Page {page} of {pages}", "Page {page} of {pages} · {count} total",
+    "connector", "connectors", "total",
+    "No recent inbound deliveries match this connector's domains.",
+    "No recent outbound deliveries match this connector's domains.",
+    "TLS required · SMTP AUTH as {username}", "TLS required · No SMTP AUTH",
+    "TLS + certificate validation · SMTP AUTH as {username}", "TLS + certificate validation · No SMTP AUTH",
+    "Opportunistic TLS · SMTP AUTH as {username}", "Opportunistic TLS · No SMTP AUTH",
+    "TLS required · {count} IP allowlist", "TLS required · {count} IP allowlists",
+    "Opportunistic TLS · {count} IP allowlist", "Opportunistic TLS · {count} IP allowlists",
+    "SMTP AUTH · {username} · password stored", "SMTP AUTH · {username} · no password",
+    "SMTP AUTH · {username} · password set", "SMTP AUTH · {username} · password missing",
+})
+
+# Dynamic feature summaries and seeded query names. The phrase runtime matches
+# these {placeholder} patterns against rendered text, so the counts and dates
+# stay localized without translating the numeric or timestamp values.
+phrases.update({
+    "{count} report", "{count} reports", "{count} run", "{count} runs",
+    "{count} batch", "{count} batches",
+    "{columns} columns · {days} day default window",
+    "{columns} columns · {days} days default window",
+    "Artifacts are retained for {days} day.",
+    "Artifacts are retained for {days} days.",
+    "Retention: {days} days · events older than {cutoff} are removed",
+    "Scanned {count} recent messages.",
+    "Choose between 1 and {days} days.",
+    "{days} days ahead",
+    "{columns} columns",
+    "{created} created · {failed} failed",
+    "{count} rows", "{count} ms",
+    "Messages above {count} MB are skipped for safety.",
+    "Connection verified: {message} ({latency} ms)",
+    "Connection failed: {message} ({latency} ms)",
+    "Move mailboxes from IMAP, POP3, Gmail and Microsoft 365 into {tenant}. Batches are resumable and credentials stay sealed.",
+    "Default query · last run {value}",
+    "Start a trace to find what happened to a message.",
+    "Sent from my primary domain (last day)",
+    "Received by my primary domain (last day)",
+    "Messages pending delivery to my organization",
+    "Rejected or quarantined messages (last 7 days)",
+    "Failed messages (last 7 days)",
+})
 
 # Audit details generated by the Go mail server. Keep the rendered shapes in
 # the source catalog so the phrase layer can translate them with their values.
