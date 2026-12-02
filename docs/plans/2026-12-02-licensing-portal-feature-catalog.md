@@ -2,7 +2,7 @@
 
 **Goal:** Make the licensing portal's plan editor and license issuance accept the new paid feature catalog, while keeping existing enterprise restore entitlements working.
 
-**Status:** Implemented and deployed to `161.97.183.90` on 2026-12-02. Not committed.
+**Status:** Implemented and deployed to `161.97.183.90` on 2026-12-02. Public core commit `9b8ef532321d2b5fb8b78975141e467c1151e138`; portal commit `730b70a12951c1422de587f238364f896330dfb3`.
 
 ## Engineering approach
 
@@ -24,6 +24,7 @@
 
 - `go test ./cmd/portal ./internal/store` passes.
 - `go test ./internal/licensing ./pkg/licensing` passes.
+- A clean export of portal commit `730b70a` builds successfully against public core `9b8ef53`.
 - Live `/api/v1/catalog`: 41 exact keys, no `backup_restore`.
 - Live Enterprise plan: 41 features, includes `support_ops`, excludes `backup_restore`.
 - Live console plan save: `Plan updated`, feature list still matches the catalog.
@@ -34,7 +35,7 @@
 
 ## Open items
 
-- Commit and push the public core catalog change, then update the portal `.env` `A8M_CORE_REF` and rebuild the portal image through the normal Dockerfile path. The live image currently carries a locally built portal binary because the core change is uncommitted.
+- The live portal `.env` is pinned to public core `9b8ef53`. The running portal image carries the verified local build of portal `730b70a`; the next image rebuild should use the pinned Dockerfile/compose reference.
 - The live Enterprise plan is product-owned and is reset to the compiled catalog on each portal start. Operator edits to that plan's feature list are intentionally overwritten.
 - Licenses issued before this change with `support_ops` but without `backup_restore` need a reissue to receive the compatibility claim.
 - Enterprise bundle 3.12.3 was built before the catalog change; it may render the older feature catalog in its license page. Its verifier accepts the new keys and the restore claim.
