@@ -136,6 +136,7 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /analytics/_health", s.adminRequirePermission("system.tenants.manage", s.adminAnalyticsHealth))
 	mux.HandleFunc("GET /me/dashboard", s.adminRequire(s.adminGetDashboardPreference))
 	mux.HandleFunc("PUT /me/dashboard", s.adminRequire(s.adminPutDashboardPreference))
+	mux.HandleFunc("POST /me/dashboard/setup", s.adminRequire(s.adminPutDashboardSetup))
 	mux.HandleFunc("GET /me/user-draft", s.adminRequirePermission("users.create", s.adminGetUserDraft))
 	mux.HandleFunc("PUT /me/user-draft", s.adminRequirePermission("users.create", s.adminPutUserDraft))
 	mux.HandleFunc("DELETE /me/user-draft", s.adminRequirePermission("users.create", s.adminDeleteUserDraft))

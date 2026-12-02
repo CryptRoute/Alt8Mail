@@ -542,16 +542,23 @@ func (s *Server) adminGetDashboardPreference(w http.ResponseWriter, r *http.Requ
 	if value == nil {
 		value = map[string]any{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dashboard": value})
+	defaultTab := normalizeDashboardDefaultTab(dashboardPreferenceString(value, "defaultTab"))
+	setup := s.dashboardSetupForSession(r.Context(), sess, time.Now().UTC())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dashboard": value, "defaultTab": defaultTab,
+		"effectiveTab": dashboardEffectiveTab(defaultTab, setup, value),
+		"setup":        setup,
+	})
 }
 
 // PUT /me/dashboard
 func (s *Server) adminPutDashboardPreference(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Preset string   `json:"preset"`
-		Layout []string `json:"layout"`
-		Hidden []string `json:"hidden"`
+		Preset     string   `json:"preset"`
+		Layout     []string `json:"layout"`
+		Hidden     []string `json:"hidden"`
+		DefaultTab string   `json:"defaultTab"`
 	}
 	if err := decodeJSON(w, r, &body, portalMaxPreference); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
@@ -562,6 +569,17 @@ func (s *Server) adminPutDashboardPreference(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "DASHBOARD_PRESET", "Choose a valid dashboard preset")
 		return
 	}
+	section := adminPreferenceObject(sess.User.Preferences, "adminDashboard")
+	current, _ := section[sess.ActiveTenantID].(map[string]any)
+	defaultTab := dashboardPreferenceString(current, "defaultTab")
+	if candidate := strings.ToLower(strings.TrimSpace(body.DefaultTab)); candidate != "" {
+		if !dashboardDefaultTabs[candidate] {
+			writeError(w, http.StatusBadRequest, "DASHBOARD_DEFAULT_TAB", "Choose a valid default dashboard tab")
+			return
+		}
+		defaultTab = candidate
+	}
+	defaultTab = normalizeDashboardDefaultTab(defaultTab)
 	validate := func(values []string) ([]string, bool) {
 		if len(values) > 40 {
 			return nil, false
@@ -589,14 +607,65 @@ func (s *Server) adminPutDashboardPreference(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	value := map[string]any{
-		"preset": body.Preset, "layout": layout, "hidden": hidden,
+		"preset": body.Preset, "layout": layout, "hidden": hidden, "defaultTab": defaultTab,
 		"updatedAt": time.Now().UTC().Format(time.RFC3339),
 	}
 	if err := s.setAdminPreference(r.Context(), sess.User.ID, []string{"adminDashboard", sess.ActiveTenantID}, value); err != nil {
 		writeError(w, http.StatusInternalServerError, "DASHBOARD", "Could not save the dashboard layout")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dashboard": value})
+	setup := s.dashboardSetupForSession(r.Context(), sess, time.Now().UTC())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dashboard": value, "defaultTab": defaultTab,
+		"effectiveTab": dashboardEffectiveTab(defaultTab, setup, value),
+		"setup":        setup,
+	})
+}
+
+// POST /me/dashboard/setup
+func (s *Server) adminPutDashboardSetup(w http.ResponseWriter, r *http.Request) {
+	sess := s.requireAdminSession(r)
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSON(w, r, &body, 16*1024); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action != "dismiss" && action != "remind_later" && action != "reset" {
+		writeError(w, http.StatusBadRequest, "DASHBOARD_SETUP_ACTION", "Choose dismiss, remind_later or reset")
+		return
+	}
+	section := adminPreferenceObject(sess.User.Preferences, "adminDashboardSetup")
+	value, _ := section[sess.ActiveTenantID].(map[string]any)
+	if value == nil {
+		value = map[string]any{}
+	}
+	now := time.Now().UTC()
+	switch action {
+	case "dismiss":
+		value["dismissed"] = true
+		value["remindAfter"] = ""
+	case "remind_later":
+		value["dismissed"] = false
+		value["remindAfter"] = now.Add(24 * time.Hour).Format(time.RFC3339)
+	case "reset":
+		if err := s.removeAdminPreference(r.Context(), sess.User.ID, []string{"adminDashboardSetup", sess.ActiveTenantID}); err != nil {
+			writeError(w, http.StatusInternalServerError, "DASHBOARD_SETUP", "Could not reset the setup guide")
+			return
+		}
+	}
+	if action != "reset" {
+		value["updatedAt"] = now.Format(time.RFC3339)
+		if err := s.setAdminPreference(r.Context(), sess.User.ID, []string{"adminDashboardSetup", sess.ActiveTenantID}, value); err != nil {
+			writeError(w, http.StatusInternalServerError, "DASHBOARD_SETUP", "Could not save the setup guide state")
+			return
+		}
+	}
+	setup := s.dashboardSetupForSession(r.Context(), sess, now)
+	setup.Reminder = dashboardSetupReminderFromValue(value, setup.Complete, now)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "setup": setup})
 }
 
 // GET /me/user-draft

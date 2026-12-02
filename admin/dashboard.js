@@ -55,9 +55,13 @@
     data: null,
     pref: {},
     custom: false,
-    preset: "operations",
+    preset: "essentials",
     layout: [],
-    builder: []
+    builder: [],
+    defaultTab: "auto",
+    effectiveTab: "essentials",
+    setup: null,
+    builderDefaultTab: "auto"
   };
 
   var fmt;
@@ -115,15 +119,25 @@
     var dash = await api("dashboard?days=14");
     dashboard.data = dash || {};
     var pref = {};
+    var stored = {};
     try {
-      var stored = await api("me/dashboard");
+      stored = await api("me/dashboard") || {};
       pref = stored.dashboard || {};
     } catch (error) { pref = {}; }
     dashboard.pref = pref;
     dashboard.custom = pref.preset === "custom" && Array.isArray(pref.layout) && pref.layout.length > 0;
-    dashboard.preset = PRESETS[pref.preset] || pref.preset === "custom" ? pref.preset : "operations";
-    if (dashboard.preset === "custom" && !dashboard.custom) dashboard.preset = "operations";
     dashboard.layout = Array.isArray(pref.layout) && pref.layout.length ? pref.layout.slice() : [];
+    dashboard.setup = stored.setup || null;
+    dashboard.defaultTab = stored.defaultTab || "auto";
+    dashboard.effectiveTab = stored.effectiveTab || "";
+    var setupComplete = Boolean(dashboard.setup && dashboard.setup.complete);
+    var fallbackTab = dashboard.defaultTab === "auto"
+      ? (setupComplete ? "operations" : "essentials")
+      : dashboard.defaultTab;
+    dashboard.preset = dashboard.effectiveTab || fallbackTab;
+    if (dashboard.preset === "custom" && !dashboard.custom) dashboard.preset = "operations";
+    if (dashboard.preset !== "custom" && !PRESETS[dashboard.preset]) dashboard.preset = dashboard.effectiveTab || "essentials";
+    dashboard.builderDefaultTab = dashboard.defaultTab;
   }
 
   function widgetById(id) {
@@ -156,18 +170,42 @@
     return String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  function presetIcon(id) {
+    return { essentials: "sparkles", operations: "chart", security: "shield", custom: "sliders" }[id] || "grid";
+  }
+
+  function presetBadge(id) {
+    if (id === "essentials") {
+      if (!dashboard.setup) return "";
+      if (dashboard.setup.complete) return '<span class="dash-tab-badge is-good">' + icon("check", "icon-sm") + '</span>';
+      return '<span class="dash-tab-badge">' + Number(dashboard.setup.completed || 0) + " / " + Number(dashboard.setup.total || 0) + '</span>';
+    }
+    if (id === "operations") {
+      var work = deriveWork(false).length;
+      return work ? '<span class="dash-tab-badge is-warn">' + work + '</span>' : "";
+    }
+    if (id === "security") {
+      var risks = deriveWork(true).length;
+      return risks ? '<span class="dash-tab-badge is-danger">' + risks + '</span>' : "";
+    }
+    return "";
+  }
+
   function tabMarkup(id, preset) {
     var active = dashboard.preset === id;
-    return '<button class="dash-tab" type="button" role="tab" aria-selected="' + active + '" data-dash-preset="' + id + '">' +
-      '<span class="dash-tier">' + (preset ? preset.tier : "Saved") + '</span><span class="dash-name">' + (preset ? preset.title : "My dashboard") + '</span></button>';
+    return '<button class="dash-tab" type="button" role="tab" aria-selected="' + active + '" data-dash-preset="' + id + '" aria-label="' +
+      escape((preset ? preset.tier + " " + preset.title : "My dashboard")) + '">' +
+      '<span class="dash-tab-icon">' + icon(presetIcon(id), "icon-sm") + '</span>' +
+      '<span class="dash-tab-copy"><span class="dash-tier">' + (preset ? preset.tier : "Saved") + '</span><span class="dash-name">' + (preset ? preset.title : "My dashboard") + '</span></span>' +
+      presetBadge(id) + '</button>';
   }
 
   function widgetMarkup(widget) {
     if (!widget) return "";
     if (widget.bare) {
-      return '<section class="dash-widget is-bare" style="grid-column:span ' + widget.span + '" aria-label="' + escape(widget.title) + '">' + widget.render() + '</section>';
+      return '<section class="dash-widget is-bare" data-widget-id="' + widget.id + '" style="grid-column:span ' + widget.span + '" aria-label="' + escape(widget.title) + '">' + widget.render() + '</section>';
     }
-    return '<section class="dash-widget" style="grid-column:span ' + widget.span + '" aria-labelledby="widget-' + widget.id + '">' +
+    return '<section class="dash-widget" data-widget-id="' + widget.id + '" style="grid-column:span ' + widget.span + '" aria-labelledby="widget-' + widget.id + '">' +
       '<header class="widget-head"><div class="widget-title"><h2 id="widget-' + widget.id + '">' + escape(widget.title) + '</h2>' +
       (widget.note ? '<span class="widget-note">' + escape(widget.note) + '</span>' : '') + '</div>' +
       (widget.action ? '<div class="section-actions">' + widget.action + '</div>' : '') + '</header>' +
@@ -179,41 +217,32 @@
     if (!ids.length) ids = PRESETS.operations.widgets;
     var preset = PRESETS[dashboard.preset];
     var customTab = dashboard.custom || dashboard.preset === "custom";
-    return pageHead() +
+    var defaultLabel = dashboard.defaultTab === "auto"
+      ? "Auto · Pro until setup is complete, then Business"
+      : "Default · " + (PRESETS[dashboard.defaultTab] ? PRESETS[dashboard.defaultTab].tier + " " + PRESETS[dashboard.defaultTab].title : "My dashboard");
+    return '<div class="dash-page">' + pageHead() +
       '<div class="dash-switcher"><div class="dash-tabs" role="tablist" aria-label="Dashboard presets">' +
       Object.keys(PRESETS).map(function (key) { return tabMarkup(key, PRESETS[key]); }).join("") +
       (customTab ? tabMarkup("custom", null) : "") +
-      '</div><span class="dash-switcher-note">' + (preset ? "Preset · " + preset.description : "Your saved widget layout.") + '</span></div>' +
-      '<div class="dashboard-grid">' + ids.map(function (id) { return widgetMarkup(widgetById(id)); }).join("") + '</div>';
+      '</div><div class="dash-switcher-meta"><span class="dash-switcher-note">' + escape(defaultLabel) + '</span><span class="dash-switcher-note is-sub">' + (preset ? preset.description : "Your saved widget layout.") + '</span></div></div>' +
+      '<div class="dashboard-grid">' + ids.map(function (id) { return widgetMarkup(widgetById(id)); }).join("") + '</div></div>';
   }
 
   function bind() {
     qa("[data-dash-preset]").forEach(function (button) {
       button.addEventListener("click", function () {
-        var next = button.dataset.dashPreset;
-        dashboard.preset = next;
-        if (next !== "custom") dashboard.layout = [];
+        dashboard.preset = button.dataset.dashPreset;
         paint();
-        persist();
       });
     });
     q("[data-customize-dashboard]")?.addEventListener("click", openBuilder);
+    q("[data-setup-guide]")?.addEventListener("click", function () { setSetupGuide("reset"); });
   }
 
   function paint() {
     q("#viewRoot").innerHTML = markup();
     bind();
-  }
-
-  async function persist(message) {
-    var preset = dashboard.preset;
-    var layout = preset === "custom" ? dashboard.layout : (PRESETS[preset] ? PRESETS[preset].widgets.slice() : []);
-    try {
-      await api("me/dashboard", { method: "PUT", body: { preset: preset, layout: layout, hidden: [] } });
-      if (message) window.toast?.(message);
-    } catch (error) {
-      window.toast?.(error.message || "Could not save the dashboard preference.", "error");
-    }
+    mountSetupCoach();
   }
 
   async function render() {
@@ -246,24 +275,161 @@
       '<div class="health-metric"><span class="metric-kicker">MFA</span><strong>' + pct(posture.mfaCoverage) + '</strong><span class="metric-foot">enrolled</span></div></div></div>';
   }
 
-  function setupBody() {
+  function setupFallbackSteps() {
     var s = stats();
     var domains = s.domains || {};
     var users = s.users || {};
     var posture = s.posture || {};
-    var steps = [
-      { label: "Add a verified domain", meta: num(domains.total) + " configured", done: Number(domains.total) > 0, href: "#/domains" },
-      { label: "Verify DNS and DMARC", meta: Number(domains.pending) ? num(domains.pending) + " pending" : "All verified", done: Number(domains.total) > 0 && Number(domains.pending) === 0, href: "#/domains" },
-      { label: "Invite your team", meta: num(users.total) + " accounts", done: Number(users.total) > 0, href: "#/users" },
-      { label: "Reach 90% MFA coverage", meta: pct(posture.mfaCoverage) + " enrolled", done: Number(posture.mfaCoverage) >= 90, href: "#/policies" },
-      { label: "Delegate administration", meta: num(posture.adminAccounts) + " administrators", done: Number(posture.adminAccounts) > 1, href: "#/roles" }
+    var totalDomains = Number(domains.total || 0);
+    var pending = Number(domains.pending || 0);
+    var totalUsers = Number(users.total || 0);
+    return [
+      { key: "domain", label: "Add a verified domain", description: "Add a domain you own so mail can be routed to this organization.", meta: num(totalDomains) + " configured", done: totalDomains > 0, href: "#/domains", action: "Open domains" },
+      { key: "dns", label: "Verify DNS and DMARC", description: "Publish MX, SPF, DKIM and DMARC, then recheck the domain.", meta: pending ? num(pending) + " pending" : "All verified", done: totalDomains > 0 && pending === 0, href: "#/domains", action: "Review DNS" },
+      { key: "team", label: "Invite your team", description: "Create a second account or send an invitation.", meta: num(totalUsers) + " accounts", done: totalUsers > 1, href: "#/users", action: "Invite people" },
+      { key: "mfa", label: "Reach 90% MFA coverage", description: "Enroll at least 90% of active users in an authenticator.", meta: pct(posture.mfaCoverage) + " enrolled", done: Number(posture.mfaCoverage) >= 90, href: "#/policies", action: "Review policies" },
+      { key: "delegate", label: "Delegate administration", description: "Add another owner or administrator, or assign a delegated role.", meta: num(posture.adminAccounts) + " administrators", done: Number(posture.adminAccounts) > 1, href: "#/roles", action: "Review roles" }
     ];
-    var complete = steps.filter(function (step) { return step.done; }).length;
-    return '<div class="setup-progress"><div class="setup-progress-label"><b>' + complete + ' of ' + steps.length + ' complete</b><span>' + Math.round((complete / steps.length) * 100) + '%</span></div><div class="setup-track"><span style="width:' + ((complete / steps.length) * 100) + '%"></span></div></div>' +
-      '<ul class="checklist">' + steps.map(function (step) {
-        return '<li class="check-item ' + (step.done ? "is-done" : "") + '"><span class="check-mark">' + (step.done ? icon("check", "icon-sm") : "") + '</span><span class="check-copy"><b>' + escape(step.label) + '</b><small>' + escape(step.meta) + '</small></span>' + (step.done ? "" : '<a class="link-action" href="' + step.href + '">Review</a>') + '</li>';
-      }).join("") + '</ul>';
   }
+
+  function setupSteps() {
+    if (dashboard.setup && Array.isArray(dashboard.setup.steps) && dashboard.setup.steps.length) return dashboard.setup.steps;
+    return setupFallbackSteps();
+  }
+
+  function setupBody() {
+    var steps = setupSteps();
+    var completed = dashboard.setup ? Number(dashboard.setup.completed || 0) : steps.filter(function (step) { return step.done; }).length;
+    var total = steps.length || 1;
+    var percent = dashboard.setup && Number.isFinite(Number(dashboard.setup.percent)) ? Number(dashboard.setup.percent) : Math.round((completed / total) * 100);
+    var nextKey = dashboard.setup && dashboard.setup.next ? dashboard.setup.next : (steps.find(function (step) { return !step.done; }) || {}).key;
+    var complete = completed === steps.length;
+    return '<div class="setup-shell">' +
+      '<div class="setup-progress-head"><div class="setup-ring" style="--setup-value:' + Math.max(0, Math.min(100, percent)) + '" role="img" aria-label="' + percent + '% complete"><span>' + percent + '%</span></div>' +
+      '<div class="setup-progress-copy"><b>' + completed + ' of ' + steps.length + ' complete</b><small>' + (complete ? "Setup complete. Business Mail Operations is now your default view." : "Finish setup to unlock Business Mail Operations as your default.") + '</small></div></div>' +
+      '<div class="setup-track"><span style="width:' + percent + '%"></span></div>' +
+      '<ul class="checklist">' + steps.map(function (step) {
+        var done = Boolean(step.done);
+        var isNext = !done && step.key === nextKey;
+        return '<li class="check-item ' + (done ? "is-done" : isNext ? "is-next" : "") + '">' +
+          '<a class="check-link" href="' + escape(step.href || "#/overview") + '">' +
+          '<span class="check-mark">' + (done ? icon("check", "icon-sm") : isNext ? icon("chevron-right", "icon-sm") : "") + '</span>' +
+          '<span class="check-copy"><b>' + escape(step.label) + '</b><small>' + escape(step.description || "") + '</small><span class="check-meta">' + escape(step.meta || "") + '</span></span>' +
+          '<span class="check-state">' + (done ? "Done" : isNext ? "Next" : "Pending") + '</span>' +
+          '<span class="check-go">' + icon("chevron-right", "icon-sm") + '</span></a></li>';
+      }).join("") + '</ul>' +
+      '<div class="setup-foot"><span>' + icon("sparkles", "icon-sm") + (complete ? "Setup complete" : "Need a nudge?") + '</span>' + (complete ? "" : '<button class="link-action" type="button" data-setup-guide>Show setup guide</button>') + '</div>' +
+      '</div>';
+  }
+
+  function setupCoachVisible() {
+    var setup = dashboard.setup;
+    return Boolean(setup && !setup.complete && setup.reminder && setup.reminder.visible);
+  }
+
+  function setupNextStep() {
+    if (!dashboard.setup) return null;
+    var steps = setupSteps();
+    var key = dashboard.setup.next;
+    return steps.find(function (step) { return step.key === key; }) || steps.find(function (step) { return !step.done; }) || null;
+  }
+
+  function removeSetupCoach() {
+    qa(".setup-coach").forEach(function (node) { node.remove(); });
+  }
+
+  function mountSetupCoach() {
+    removeSetupCoach();
+    var view = q("#viewRoot");
+    var widget = q('[data-widget-id="setup"]');
+    if (!view || !widget || !setupCoachVisible()) return;
+    var next = setupNextStep();
+    if (!next) return;
+    var percent = Number(dashboard.setup.percent || 0);
+    var coach = document.createElement("aside");
+    coach.className = "setup-coach";
+    coach.dataset.placement = "right";
+    coach.setAttribute("role", "complementary");
+    coach.setAttribute("aria-label", "Setup guide");
+    coach.innerHTML = '<button class="setup-coach-close" type="button" data-setup-dismiss aria-label="Dismiss setup guide">' + icon("x", "icon-sm") + '</button>' +
+      '<span class="setup-coach-eyebrow">' + icon("sparkles", "icon-sm") + 'Setup guide</span>' +
+      '<h3>You&rsquo;re ' + percent + '% set up</h3>' +
+      '<p>' + Number(dashboard.setup.completed || 0) + ' of ' + Number(dashboard.setup.total || 0) + ' steps done. Finish setup to make Business Mail Operations your default view.</p>' +
+      '<div class="setup-coach-next"><span>Next step</span><b>' + escape(next.label) + '</b><small>' + escape(next.description || "") + '</small></div>' +
+      '<div class="setup-coach-progress"><span style="width:' + Math.max(6, Math.min(100, percent)) + '%"></span></div>' +
+      '<div class="setup-coach-actions"><a class="btn primary small" href="' + escape(next.href || "#/overview") + '">Do this next ' + icon("chevron-right", "icon-sm") + '</a><button class="btn secondary small" type="button" data-setup-remind>Remind me later</button><button class="btn ghost small" type="button" data-setup-dismiss>Dismiss</button></div>';
+    document.body.appendChild(coach);
+    qa("[data-setup-dismiss]", coach).forEach(function (button) {
+      button.addEventListener("click", function () { setSetupGuide("dismiss"); });
+    });
+    qa("[data-setup-remind]", coach).forEach(function (button) {
+      button.addEventListener("click", function () { setSetupGuide("remind_later"); });
+    });
+    requestAnimationFrame(positionSetupCoach);
+    setTimeout(positionSetupCoach, 120);
+  }
+
+  function positionSetupCoach() {
+    var coach = q(".setup-coach");
+    var widget = q('[data-widget-id="setup"]');
+    if (!coach || !widget) return;
+    var rect = widget.getBoundingClientRect();
+    var viewport = document.documentElement.clientWidth || window.innerWidth;
+    if (viewport < 900) {
+      coach.classList.add("is-fixed");
+      coach.dataset.placement = "bottom";
+      coach.style.position = "fixed";
+      coach.style.left = "16px";
+      coach.style.right = "16px";
+      coach.style.bottom = "16px";
+      coach.style.top = "auto";
+      coach.style.width = "auto";
+      return;
+    }
+    coach.classList.remove("is-fixed");
+    coach.style.position = "absolute";
+    coach.style.right = "auto";
+    coach.style.bottom = "auto";
+    var width = Math.min(320, Math.max(240, viewport - 32));
+    coach.style.width = width + "px";
+    var left, top, placement = "right";
+    if (viewport >= 1180) {
+      left = rect.right + window.scrollX + 18;
+      top = rect.top + window.scrollY + 18;
+      if (left + width > window.scrollX + viewport - 16) {
+        placement = "bottom";
+        left = rect.right + window.scrollX - width;
+        top = rect.bottom + window.scrollY + 14;
+      }
+    } else {
+      placement = "bottom";
+      left = Math.max(16 + window.scrollX, Math.min(rect.left + window.scrollX, window.scrollX + viewport - width - 16));
+      top = rect.bottom + window.scrollY + 14;
+    }
+    coach.dataset.placement = placement;
+    coach.style.left = left + "px";
+    coach.style.top = top + "px";
+  }
+
+  async function setSetupGuide(action) {
+    try {
+      var result = await api("me/dashboard/setup", { method: "POST", body: { action: action } });
+      if (result && result.setup) dashboard.setup = result.setup;
+      if (action === "reset") {
+        mountSetupCoach();
+        window.toast?.("Setup guide restored.");
+      } else {
+        removeSetupCoach();
+        window.toast?.(action === "dismiss" ? "Setup guide dismissed. You can reopen it from the checklist." : "We’ll remind you tomorrow.");
+      }
+    } catch (error) {
+      window.toast?.(error.message || "Could not update the setup guide.", "error");
+    }
+  }
+
+  window.addEventListener("resize", positionSetupCoach);
+  window.addEventListener("scroll", positionSetupCoach, { passive: true });
+  window.addEventListener("hashchange", removeSetupCoach);
 
   function usageBody() {
     var s = stats();
@@ -333,10 +499,10 @@
     var seatPct = seatLimit > 0 ? Math.min(100, Math.round((seats / seatLimit) * 100)) : 0;
     var rate = Number(flow.deliveryRate ?? 100);
     return '<div class="signal" aria-label="Tenant signal summary">' +
-      signalCell({ label: "Mail flow", value: rate.toFixed(2), unit: "%", detail: num(flow.inbound) + " in · " + num(flow.outbound) + " out", stateName: rate >= 99 ? "good" : rate >= 95 ? "warn" : "danger", progress: Math.min(100, rate), href: "#/trace" }) +
-      signalCell({ label: "Identity", value: pct(posture.mfaCoverage), detail: num(Math.max(0, Number(posture.mfaTarget || 0) - Number(posture.mfaUsers || 0))) + " users below MFA policy", stateName: Number(posture.mfaCoverage) >= 90 ? "good" : "warn", progress: Number(posture.mfaCoverage || 0), href: "#/users" }) +
-      signalCell({ label: "Domains", value: verified + " / " + num(domains.total), detail: Number(domains.pending) ? num(domains.pending) + " need DNS attention" : "All verified", stateName: Number(domains.pending) ? "warn" : "good", progress: Number(domains.total) ? Math.round((verified / Number(domains.total)) * 100) : 0, href: "#/domains" }) +
-      signalCell({ label: "License", value: seatLimit > 0 ? String(seatPct) : num(seats), unit: seatLimit > 0 ? "%" : "", detail: seatLimit > 0 ? num(seats) + " of " + num(seatLimit) + " seats" : "No seat limit", stateName: lic.overLimit ? "danger" : seatLimit > 0 && seatPct >= 90 ? "warn" : "good", progress: seatLimit > 0 ? seatPct : 100, href: "#/settings" }) +
+      signalCell({ icon: "send", label: "Mail flow", value: rate.toFixed(2), unit: "%", detail: num(flow.inbound) + " in · " + num(flow.outbound) + " out", stateName: rate >= 99 ? "good" : rate >= 95 ? "warn" : "danger", progress: Math.min(100, rate), href: "#/trace" }) +
+      signalCell({ icon: "shield", label: "Identity", value: pct(posture.mfaCoverage), detail: num(Math.max(0, Number(posture.mfaTarget || 0) - Number(posture.mfaUsers || 0))) + " users below MFA policy", stateName: Number(posture.mfaCoverage) >= 90 ? "good" : "warn", progress: Number(posture.mfaCoverage || 0), href: "#/users" }) +
+      signalCell({ icon: "globe", label: "Domains", value: verified + " / " + num(domains.total), detail: Number(domains.pending) ? num(domains.pending) + " need DNS attention" : "All verified", stateName: Number(domains.pending) ? "warn" : "good", progress: Number(domains.total) ? Math.round((verified / Number(domains.total)) * 100) : 0, href: "#/domains" }) +
+      signalCell({ icon: "key", label: "License", value: seatLimit > 0 ? String(seatPct) : num(seats), unit: seatLimit > 0 ? "%" : "", detail: seatLimit > 0 ? num(seats) + " of " + num(seatLimit) + " seats" : "No seat limit", stateName: lic.overLimit ? "danger" : seatLimit > 0 && seatPct >= 90 ? "warn" : "good", progress: seatLimit > 0 ? seatPct : 100, href: "#/settings" }) +
       '</div>';
   }
   function signalStrip() { return signals(); }
@@ -345,15 +511,15 @@
     var q = dashboard.data?.quarantine || {};
     var blocks = stats().blocklist || {};
     return '<div class="signal" aria-label="Security posture">' +
-      signalCell({ label: "MFA coverage", value: pct(posture.mfaCoverage), detail: num(posture.mfaUsers) + " of " + num(posture.mfaTarget) + " active users", stateName: Number(posture.mfaCoverage) >= 90 ? "good" : "warn", progress: Number(posture.mfaCoverage || 0), href: "#/users" }) +
-      signalCell({ label: "Held mail", value: num(q.held), detail: num(q.reportsPending) + " threat reports pending", stateName: Number(q.held) ? "warn" : "good", progress: Math.min(100, Number(q.held || 0) * 5), href: "#/quarantine" }) +
-      signalCell({ label: "Blocked · 7d", value: num(blocks.blocksWeek ?? q.blocksWeek), detail: num(blocks.confirmed) + " confirmed threats", stateName: Number(blocks.blocksWeek ?? q.blocksWeek) ? "good" : "good", progress: 100, href: "#/quarantine" }) +
-      signalCell({ label: "Administrators", value: num(posture.adminAccounts), detail: Number(posture.adminAccounts) > 1 ? "Delegated roles configured" : "One administrator account", stateName: Number(posture.adminAccounts) > 1 ? "good" : "warn", progress: Math.min(100, Number(posture.adminAccounts || 0) * 20), href: "#/roles" }) +
+      signalCell({ icon: "shield", label: "MFA coverage", value: pct(posture.mfaCoverage), detail: num(posture.mfaUsers) + " of " + num(posture.mfaTarget) + " active users", stateName: Number(posture.mfaCoverage) >= 90 ? "good" : "warn", progress: Number(posture.mfaCoverage || 0), href: "#/users" }) +
+      signalCell({ icon: "inbox", label: "Held mail", value: num(q.held), detail: num(q.reportsPending) + " threat reports pending", stateName: Number(q.held) ? "warn" : "good", progress: Math.min(100, Number(q.held || 0) * 5), href: "#/quarantine" }) +
+      signalCell({ icon: "lock", label: "Blocked · 7d", value: num(blocks.blocksWeek ?? q.blocksWeek), detail: num(blocks.confirmed) + " confirmed threats", stateName: Number(blocks.blocksWeek ?? q.blocksWeek) ? "good" : "good", progress: 100, href: "#/quarantine" }) +
+      signalCell({ icon: "users", label: "Administrators", value: num(posture.adminAccounts), detail: Number(posture.adminAccounts) > 1 ? "Delegated roles configured" : "One administrator account", stateName: Number(posture.adminAccounts) > 1 ? "good" : "warn", progress: Math.min(100, Number(posture.adminAccounts || 0) * 20), href: "#/roles" }) +
       '</div>';
   }
   function signalCell(options) {
     return '<a class="signal-cell" data-state="' + options.stateName + '" href="' + options.href + '" aria-label="' + escape(options.label + ": " + options.detail) + '">' +
-      '<span class="signal-top"><span class="dot ' + options.stateName + '"></span><span class="signal-label">' + escape(options.label) + '</span></span>' +
+      '<span class="signal-top"><span class="signal-icon">' + icon(options.icon || "chart", "icon-sm") + '</span><span class="signal-label">' + escape(options.label) + '</span><span class="dot ' + options.stateName + '"></span></span>' +
       '<svg class="icon-sm signal-arrow" aria-hidden="true"><use href="#i-chevron-right"></use></svg>' +
       '<span class="signal-value">' + escape(options.value) + (options.unit ? '<span class="unit">' + escape(options.unit) + '</span>' : '') + '</span>' +
       '<span class="signal-detail">' + escape(options.detail) + '</span>' +
@@ -431,16 +597,21 @@
   function coverageBody() {
     var posture = stats().posture || {};
     var lic = license();
-    var features = Array.isArray(lic.features) ? lic.features.length : 0;
-    var available = Array.isArray(lic.availableFeatures) ? lic.availableFeatures.length : 0;
+    var catalog = Array.isArray(lic.featureCatalog) ? lic.featureCatalog : [];
+    var catalogKeys = catalog.map(function (item) { return item.key; });
+    var enabled = Array.isArray(lic.features) ? lic.features.filter(function (key) {
+      return key === "all" || key === "*" || !catalogKeys.length || catalogKeys.indexOf(key) !== -1;
+    }) : [];
+    var features = enabled.length;
+    var available = Array.isArray(lic.availableFeatures) ? lic.availableFeatures.length : catalogKeys.length;
     var rows = [
       ["MFA enrollment", pct(posture.mfaCoverage), Number(posture.mfaCoverage) >= 90 ? "good" : "warn"],
       ["Domain DNS health", pct(posture.domainHealth), Number(posture.domainHealth) >= 100 ? "good" : "warn"],
       ["Administrator accounts", num(posture.adminAccounts), Number(posture.adminAccounts) > 1 ? "good" : "warn"],
-      ["Licensed features", available ? features + " of " + available : planLabel(), available ? (features === available ? "good" : "warn") : "neutral"]
+      ["Licensed features", available ? features + " of " + available : planLabel(), available ? (features >= available ? "good" : "warn") : "neutral"]
     ];
     return '<ul class="coverage-list">' + rows.map(function (row) {
-      return '<li class="coverage-item ' + row[2] + '"><span class="dot ' + row[2] + '"></span><span>' + escape(row[0]) + '</span><span class="coverage-state">' + escape(row[1]) + '</span></li>';
+      return '<li class="coverage-item ' + row[2] + '"><span class="coverage-dot"><span class="dot ' + row[2] + '"></span></span><span class="coverage-label">' + escape(row[0]) + '</span><span class="coverage-state">' + escape(row[1]) + '</span></li>';
     }).join("") + '</ul>';
   }
 
@@ -516,6 +687,7 @@
   function openBuilder() {
     var base = dashboard.preset === "custom" && dashboard.layout.length ? dashboard.layout.slice() : currentIds().slice();
     dashboard.builder = base;
+    dashboard.builderDefaultTab = dashboard.defaultTab || "auto";
     var root = q("#overlayRoot");
     if (!root) return;
     root.innerHTML = '<div class="scrim" data-close-builder></div><aside class="builder-drawer" role="dialog" aria-modal="true" aria-labelledby="builderTitle">' +
@@ -537,14 +709,14 @@
       if (!dashboard.builder.length) { window.toast?.("Add at least one widget before saving.", "error"); return; }
       var save = q("[data-builder-save]");
       save.disabled = true;
-      dashboard.layout = dashboard.builder.slice();
-      dashboard.preset = "custom";
-      dashboard.custom = true;
       try {
-        await api("me/dashboard", { method: "PUT", body: { preset: "custom", layout: dashboard.layout, hidden: [] } });
+        await api("me/dashboard", {
+          method: "PUT",
+          body: { preset: "custom", layout: dashboard.builder.slice(), hidden: [], defaultTab: dashboard.builderDefaultTab }
+        });
         close();
-        render();
-        window.toast?.("Dashboard saved as your default.");
+        await render();
+        window.toast?.("Default view saved.");
       } catch (error) {
         window.toast?.(error.message || "Could not save the dashboard.", "error");
         save.disabled = false;
@@ -557,7 +729,19 @@
   function builderBody() {
     var selected = dashboard.builder.map(widgetById).filter(Boolean);
     var available = WIDGETS.filter(function (widget) { return dashboard.builder.indexOf(widget.id) === -1; });
+    var defaultTabs = [
+      { key: "auto", tier: "Auto", title: "Recommended", description: "Pro Essentials until setup is complete, then Business Mail Operations." },
+      { key: "essentials", tier: "Pro", title: "Essentials", description: "Mailbox health, setup and the numbers a small team checks first." },
+      { key: "operations", tier: "Business", title: "Mail operations", description: "The daily operating view: work, flow, domains and quarantine." },
+      { key: "security", tier: "Enterprise", title: "Security & compliance", description: "Identity coverage, risk, audit and compliance capability." }
+    ];
+    if (dashboard.custom || dashboard.builderDefaultTab === "custom") {
+      defaultTabs.push({ key: "custom", tier: "Saved", title: "My dashboard", description: "The custom widget layout saved below." });
+    }
     return '<div class="builder-tip">' + icon("info", "icon-sm") + '<span>Widgets are scoped to this organization and your permissions. Enterprise capabilities stay locked when the license does not include them.</span></div>' +
+      '<section class="builder-section"><h3>Default tab</h3><div class="builder-defaults">' + defaultTabs.map(function (tab) {
+        return '<button class="builder-default" type="button" data-builder-default="' + tab.key + '" aria-pressed="' + (dashboard.builderDefaultTab === tab.key) + '"><span class="dash-tier">' + tab.tier + '</span><b>' + tab.title + '</b><small>' + tab.description + '</small></button>';
+      }).join("") + '</div><p class="builder-hint">This is the tab that opens every time you visit the dashboard.</p></section>' +
       '<section class="builder-section"><h3>Start from a preset</h3><div class="builder-presets">' + Object.keys(PRESETS).map(function (key) {
         var preset = PRESETS[key];
         return '<button class="builder-preset" type="button" data-builder-preset="' + key + '"><span class="dash-tier">' + preset.tier + '</span><b>' + preset.title + '</b><small>' + preset.description + '</small></button>';
@@ -582,6 +766,12 @@
   function bindBuilder() {
     var body = q("#builderBody");
     if (!body) return;
+    qa("[data-builder-default]", body).forEach(function (button) {
+      button.addEventListener("click", function () {
+        dashboard.builderDefaultTab = button.dataset.builderDefault;
+        refreshBuilder();
+      });
+    });
     qa("[data-builder-preset]", body).forEach(function (button) {
       button.addEventListener("click", function () {
         var preset = PRESETS[button.dataset.builderPreset];
