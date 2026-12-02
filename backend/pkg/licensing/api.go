@@ -58,6 +58,9 @@ const (
 	FeatureCRMSync             = internal.FeatureCRMSync
 	FeatureMigration           = internal.FeatureMigration
 	FeatureAnalytics           = internal.FeatureAnalytics
+	FeatureAnalyticsCompliance = internal.FeatureAnalyticsCompliance
+	FeatureAnalyticsBenchmarks = internal.FeatureAnalyticsBenchmarks
+	FeatureAnalyticsWarehouse  = internal.FeatureAnalyticsWarehouse
 	FeatureSecurityAwareness   = internal.FeatureSecurityAwareness
 	FeatureSupportOps          = internal.FeatureSupportOps
 	FeatureSSO                 = internal.FeatureSSO
@@ -70,7 +73,11 @@ const (
 	FeatureAutomation          = internal.FeatureAutomation
 	FeatureMailMerge           = internal.FeatureMailMerge
 	FeatureBookingPages        = internal.FeatureBookingPages
-	FeatureBackupRestore       = internal.FeatureBackupRestore
+	FeatureTransportRules      = internal.FeatureTransportRules
+	FeatureConnectors          = internal.FeatureConnectors
+	FeatureRemoteDomains       = internal.FeatureRemoteDomains
+	FeatureMailFlow            = internal.FeatureMailFlow
+	FeatureAIGovernance        = internal.FeatureAIGovernance
 )
 
 func ParsePublicKey(encoded string) (ed25519.PublicKey, error) {

@@ -26,8 +26,16 @@ const (
 	FeatureCRMSync             = "crm_sync"
 	FeatureMigration           = "migration"
 	FeatureAnalytics           = "analytics"
+	FeatureAnalyticsCompliance = "analytics_compliance"
+	FeatureAnalyticsBenchmarks = "analytics_benchmarks"
+	FeatureAnalyticsWarehouse  = "analytics_warehouse"
 	FeatureSecurityAwareness   = "security_awareness"
 	FeatureSupportOps          = "support_ops"
+	FeatureTransportRules      = "transport_rules"
+	FeatureConnectors          = "connectors"
+	FeatureRemoteDomains       = "remote_domains"
+	FeatureMailFlow            = "mail_flow"
+	FeatureAIGovernance        = "ai_governance"
 
 	// Features that existed as literal entitlement strings before the catalog
 	// was completed. Keeping them in this list prevents a valid paid license
@@ -43,10 +51,6 @@ const (
 	FeatureAutomation    = "automation"
 	FeatureMailMerge     = "mail_merge"
 	FeatureBookingPages  = "booking_pages"
-
-	// Paid enterprise administration. Control backup/restore is a root-level
-	// capability and must be gated even though it lives in a different service.
-	FeatureBackupRestore = "backup_restore"
 )
 
 const (
@@ -57,6 +61,8 @@ const (
 	GroupCompliance = "compliance"
 	GroupEcosystem  = "ecosystem"
 	GroupOperations = "operations"
+	GroupMail       = "mail"
+	PlanBusiness    = "business"
 	PlanEnterprise  = "enterprise"
 )
 
@@ -80,7 +86,10 @@ var FeatureCatalog = []Feature{
 	{Key: FeatureSAML, Label: "Single sign-on (SAML 2.0)", Description: "SAML identity-provider sign-in and metadata handling.", Group: GroupIdentity, Plan: PlanEnterprise},
 	{Key: FeatureSCIM, Label: "SCIM 2.0 provisioning", Description: "Users and groups provisioned from an identity provider.", Group: GroupIdentity, Plan: PlanEnterprise},
 	{Key: FeatureWhiteLabel, Label: "White-label branding", Description: "Custom logo, support/legal links, attribution removal and webmail hostnames.", Group: GroupIdentity, Plan: PlanEnterprise},
-	{Key: FeatureBackupRestore, Label: "Backup and mailbox restore", Description: "Per-mailbox and per-folder backup restore with preview and audit.", Group: GroupOperations, Plan: PlanEnterprise},
+	{Key: FeatureTransportRules, Label: "Transport rules", Description: "Ordered mail-flow rules with match conditions and audited actions.", Group: GroupMail, Plan: PlanBusiness},
+	{Key: FeatureConnectors, Label: "Connectors", Description: "Validated inbound and outbound routes to another mail system.", Group: GroupMail, Plan: PlanBusiness},
+	{Key: FeatureRemoteDomains, Label: "Remote domains", Description: "Reply, report and formatting policy for external domains.", Group: GroupMail, Plan: PlanBusiness},
+	{Key: FeatureMailFlow, Label: "Mail flow settings", Description: "Organization addressing, SMTP AUTH, reply-all protection and message recall.", Group: GroupMail, Plan: PlanBusiness},
 
 	{Key: FeatureSharedInbox, Label: "Shared inboxes", Description: "Team assignment, round-robin, SLA timers and collision detection.", Group: GroupTeam, Plan: PlanEnterprise},
 	{Key: FeatureSharedDrafts, Label: "Shared drafts", Description: "Lease-based collaborative drafts, comments and version restore.", Group: GroupTeam, Plan: PlanEnterprise},
@@ -103,6 +112,7 @@ var FeatureCatalog = []Feature{
 	{Key: FeatureAIPolicyAssist, Label: "AI policy assist", Description: "Plain-language policy and DLP classification assistance.", Group: GroupAI, Plan: PlanEnterprise},
 	{Key: FeatureMCPGovernance, Label: "MCP governance", Description: "Governed MCP scopes, approvals and action controls.", Group: GroupAI, Plan: PlanEnterprise},
 	{Key: FeatureAIBudget, Label: "AI budget controls", Description: "Tenant AI usage quotas and budget enforcement.", Group: GroupAI, Plan: PlanEnterprise},
+	{Key: FeatureAIGovernance, Label: "AI governance", Description: "Routing, guardrails, privacy, prompt governance, cost attribution and AI audit.", Group: GroupAI, Plan: PlanEnterprise},
 
 	{Key: FeatureDLPAdvanced, Label: "Advanced DLP", Description: "Detector reviews, simulation and advanced classification actions.", Group: GroupCompliance, Plan: PlanEnterprise},
 	{Key: FeatureEDiscovery, Label: "eDiscovery and legal hold", Description: "Cross-document discovery, holds, review and MBOX/JSON production.", Group: GroupCompliance, Plan: PlanEnterprise},
@@ -112,7 +122,10 @@ var FeatureCatalog = []Feature{
 
 	{Key: FeatureCRMSync, Label: "CRM sync", Description: "CRM record sync and sender intelligence connectors.", Group: GroupEcosystem, Plan: PlanEnterprise},
 	{Key: FeatureMigration, Label: "Migration and importers", Description: "Mail, calendar, contacts and drive migration jobs.", Group: GroupEcosystem, Plan: PlanEnterprise},
-	{Key: FeatureAnalytics, Label: "Usage analytics", Description: "Tenant and platform usage analytics and reports.", Group: GroupEcosystem, Plan: PlanEnterprise},
+	{Key: FeatureAnalytics, Label: "Alt8Mail Lens", Description: "Security, deliverability and cost analytics with 13-month rollups, drill-through and forecasts.", Group: GroupEcosystem, Plan: PlanEnterprise},
+	{Key: FeatureAnalyticsCompliance, Label: "Lens compliance pack", Description: "Compliance coverage, legal-hold posture and signed evidence packs.", Group: GroupCompliance, Plan: PlanBusiness},
+	{Key: FeatureAnalyticsBenchmarks, Label: "Lens benchmarks", Description: "Opt-in, k-anonymised cohort benchmarks with small-cohort suppression.", Group: GroupEcosystem, Plan: PlanBusiness},
+	{Key: FeatureAnalyticsWarehouse, Label: "Lens warehouse", Description: "Scheduled signed digests, CSV/JSON warehouse exports and scoped API keys.", Group: GroupEcosystem, Plan: PlanBusiness},
 	{Key: FeatureSecurityAwareness, Label: "Security awareness", Description: "Phishing simulation campaigns and reporting.", Group: GroupEcosystem, Plan: PlanEnterprise},
 	{Key: FeatureSupportOps, Label: "Support operations", Description: "Support bundles, telemetry and premium operations tooling.", Group: GroupOperations, Plan: PlanEnterprise},
 }

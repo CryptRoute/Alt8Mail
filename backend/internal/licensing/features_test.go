@@ -7,14 +7,16 @@ import (
 
 func TestFeatureCatalogIsComplete(t *testing.T) {
 	want := []string{
-		"sso", "saml", "scim", "white_label", "backup_restore",
+		"sso", "saml", "scim", "white_label",
+		"transport_rules", "connectors", "remote_domains", "mail_flow",
 		"shared_inbox", "shared_drafts", "team_templates", "automation",
 		"recipient_scheduling", "mail_followups", "mail_merge", "booking_pages",
 		"template_gallery", "deliverability", "campaign_tracking",
 		"ai_triage", "ai_obligations", "ai_search", "ai_meeting_prep",
-		"office_ai", "ai_policy_assist", "mcp_governance", "ai_budget",
+		"office_ai", "ai_policy_assist", "mcp_governance", "ai_budget", "ai_governance",
 		"dlp_advanced", "ediscovery", "byok", "file_governance", "audit_export",
-		"crm_sync", "migration", "analytics", "security_awareness", "support_ops",
+		"crm_sync", "migration", "analytics", "analytics_compliance", "analytics_benchmarks", "analytics_warehouse",
+		"security_awareness", "support_ops",
 	}
 	if !reflect.DeepEqual(PaidFeatureKeys, want) {
 		t.Fatalf("PaidFeatureKeys = %#v, want %#v", PaidFeatureKeys, want)
