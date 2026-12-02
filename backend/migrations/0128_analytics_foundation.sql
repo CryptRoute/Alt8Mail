@@ -199,6 +199,21 @@ GRANT SELECT, INSERT, UPDATE ON public.analytics_meta TO a8m_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.analytics_hourly, public.analytics_daily TO a8m_app;
 GRANT USAGE, SELECT ON SEQUENCE public.analytics_events_id_seq TO a8m_app;
 
+-- The System Control service runs as a separate database role and emits
+-- host.* and mail.* events. Grant the same analytics access when that role
+-- exists; community installs that do not separate Control are unaffected.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'alt8mail_control') THEN
+    GRANT SELECT, INSERT ON public.analytics_events TO alt8mail_control;
+    GRANT SELECT, INSERT, DELETE ON public.analytics_event_keys TO alt8mail_control;
+    GRANT SELECT, INSERT, UPDATE ON public.analytics_meta TO alt8mail_control;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.analytics_hourly, public.analytics_daily TO alt8mail_control;
+    GRANT USAGE, SELECT ON SEQUENCE public.analytics_events_id_seq TO alt8mail_control;
+  END IF;
+END;
+$$;
+
 INSERT INTO schema_migrations (version) VALUES ('0128_analytics_foundation')
 ON CONFLICT (version) DO NOTHING;
 

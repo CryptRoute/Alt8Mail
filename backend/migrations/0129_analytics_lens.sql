@@ -146,6 +146,23 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.analytics_forecast_snapshots
 TO a8m_app;
 
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'alt8mail_control') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON
+      public.analytics_evidence_keys,
+      public.analytics_evidence_packs,
+      public.analytics_report_schedules,
+      public.analytics_report_runs,
+      public.analytics_export_jobs,
+      public.analytics_api_keys,
+      public.analytics_benchmark_consent,
+      public.analytics_forecast_snapshots
+    TO alt8mail_control;
+  END IF;
+END;
+$$;
+
 INSERT INTO schema_migrations (version) VALUES ('0129_analytics_lens')
 ON CONFLICT (version) DO NOTHING;
 
