@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12-vientiavainsarja",
   "ui.settings.server-key-export-passphrase-help": "Käytä vähintään 8 merkkiä. Tarvitset tämän avainsanan, kun tuot ladatun paketin selaimeesi.",
   "ui.settings.server-key-export-confirm": "Vie yksityinen avain",
-  "ui.settings.server-key-export-downloaded": "Yksityinen avain viety"
+  "ui.settings.server-key-export-downloaded": "Yksityinen avain viety",
+  "mail.recall.title": "Peruuta viesti",
+  "mail.recall.body": "Haluatko palauttaa tämän viestin sisäisiltä vastaanottajilta? Ulkoisia vastaanottajia ei voi palauttaa.",
+  "mail.recall.confirm": "Muistaa",
+  "mail.recall.requested": "Takaisinsoitto pyydetty",
+  "mail.recall.partial": "Muistettu osittain valmiina",
+  "mail.recall.external": "Viestejä, jotka on lähetetty organisaatiosi sisällä, voi palauttaa.",
+  "mail.recall.toast": "{count}-postilaatikko vedettiin takaisin",
+  "mail.recall.toastPlural": "{count}-postilaatikot palautettu"
 }

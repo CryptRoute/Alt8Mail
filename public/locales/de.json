@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12-Export-Passphrase",
   "ui.settings.server-key-export-passphrase-help": "Verwenden Sie mindestens 8 Zeichen. Sie benötigen diese Passphrase beim Importieren des heruntergeladenen Pakets in Ihren Browser.",
   "ui.settings.server-key-export-confirm": "Privaten Schlüssel exportieren",
-  "ui.settings.server-key-export-downloaded": "Privater Schlüssel exportiert"
+  "ui.settings.server-key-export-downloaded": "Privater Schlüssel exportiert",
+  "mail.recall.title": "Rückrufnachricht",
+  "mail.recall.body": "Diese Nachricht bei internen Empfängern zurückrufen? Externe Empfänger können nicht zurückgerufen werden.",
+  "mail.recall.confirm": "Erinnern",
+  "mail.recall.requested": "Rückruf angefordert",
+  "mail.recall.partial": "Teilweise abgeschlossen zurückrufen",
+  "mail.recall.external": "Das Zurückrufen ist nur für Nachrichten verfügbar, die innerhalb Ihrer Organisation gesendet wurden.",
+  "mail.recall.toast": "{count}-Postfach zurückgerufen",
+  "mail.recall.toastPlural": "{count} Postfächer zurückgerufen"
 }

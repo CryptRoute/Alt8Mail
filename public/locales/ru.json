@@ -5518,5 +5518,13 @@
   "ui.settings.server-key-export-passphrase-help": "Используйте не менее 8 символов. Этот пароль понадобится при импорте скачанного пакета в ваш браузер.",
   "ui.settings.server-key-export-confirm": "Экспортировать закрытый ключ",
   "ui.settings.server-key-export-downloaded": "Закрытый ключ экспортирован",
-  "ui.compose.client-e2ee-attachment-note": "В этом браузере будут зашифрованы {count} вложение(я) вместе с сообщением. Лимит: {limit}."
+  "ui.compose.client-e2ee-attachment-note": "В этом браузере будут зашифрованы {count} вложение(я) вместе с сообщением. Лимит: {limit}.",
+  "mail.recall.title": "Отозвать сообщение",
+  "mail.recall.body": "Отозвать это сообщение у внутренних получателей? У внешних получателей сообщение отозвать нельзя.",
+  "mail.recall.confirm": "Вспомнить",
+  "mail.recall.requested": "Запрошен отзыв",
+  "mail.recall.partial": "Вспомнить частично завершенное",
+  "mail.recall.external": "Отзыв доступен только для сообщений, отправленных внутри вашей организации.",
+  "mail.recall.toast": "Ящик {count} отозван",
+  "mail.recall.toastPlural": "Почтовые ящики {count} отозваны"
 }

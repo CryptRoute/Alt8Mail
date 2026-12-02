@@ -220,6 +220,7 @@ type AISettings struct {
 	TenantID            string
 	Enabled             bool
 	Provider            string
+	ProviderLabel       string
 	Endpoint            string
 	Model               string
 	APIKey              string
@@ -237,6 +238,63 @@ type AISettings struct {
 type AIService interface {
 	AISettings(ctx context.Context, tenantID string) (AISettings, error)
 	CallAI(ctx context.Context, settings AISettings, system, user string, maxTokens int, temperature float64) (string, error)
+}
+
+// AIGovernanceRequest is the tenant, actor and prompt context presented to the
+// private AI governance module immediately before a provider call.
+type AIGovernanceRequest struct {
+	TenantID    string
+	Feature     string
+	UserID      string
+	UserEmail   string
+	UserRole    string
+	System      string
+	User        string
+	MaxTokens   int
+	Temperature float64
+	ImageCount  int
+	ImageBytes  int
+	Settings    AISettings
+}
+
+// AIGovernanceResult is the sanitized prompt and effective routing returned by
+// the private governance module. Blocked calls never reach the provider.
+type AIGovernanceResult struct {
+	Blocked     bool
+	BlockReason string
+	Guardrail   string
+	System      string
+	User        string
+	Settings    AISettings
+	Fallback    *AISettings
+	Redactions  int
+}
+
+// AIContentPolicy is the tenant data-boundary policy for webmail AI features.
+// Core handlers use it to decide what content leaves the mailbox.
+type AIContentPolicy struct {
+	IncludeHeaders       bool
+	IncludeBody          bool
+	IncludeAttachments   bool
+	IncludeThreadHistory bool
+	AttachmentMaxBytes   int64
+	ExcludedFolders      []string
+	ExcludedUsers        []string
+	ExcludedGroups       []string
+}
+
+// AIGovernanceHooks are installed by the private AI governance module. The
+// community build leaves them nil and keeps the existing AI behaviour.
+type AIGovernanceHooks struct {
+	Prepare       func(ctx context.Context, req AIGovernanceRequest) (AIGovernanceResult, error)
+	FilterOutput  func(ctx context.Context, tenantID, feature, text string) (filtered string, blockedReason string)
+	AllowFeature  func(ctx context.Context, tenantID, userID, userEmail, role, feature, folder string) (bool, string)
+	ContentPolicy func(ctx context.Context, tenantID, userID, userEmail, role string) AIContentPolicy
+}
+
+// AIGovernanceAccess installs the private AI governance hooks.
+type AIGovernanceAccess interface {
+	RegisterAIGovernanceHooks(hooks AIGovernanceHooks)
 }
 
 // AIBudgetCheck rejects an AI call when the tenant budget is exhausted.
@@ -546,6 +604,7 @@ type Host interface {
 	SupportAccess
 	AIService
 	AIBudgetAccess
+	AIGovernanceAccess
 	DLPAccess
 	OfficeAIAccess
 	MCPAccess

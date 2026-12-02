@@ -105,6 +105,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.withMailState(r.Context(), sess.User, draftIDs, false, func(state map[string]any) error {
 		policy := s.tenantPolicyFor(r.Context(), sess.User.TenantID)
+		flowSettings, flowErr := s.tenantMailFlowSettings(r.Context(), sess.User.TenantID)
+		if flowErr != nil {
+			return fail(http.StatusServiceUnavailable, "MAIL_FLOW_SETTINGS", "Organization mail-flow settings are temporarily unavailable")
+		}
 		fromEmail := body.FromEmail
 		if fromEmail == "" {
 			if account.Kind == mailAccountKindExternal {
@@ -132,6 +136,12 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			if err := s.enforceSenderDomainDNS(r.Context(), sess.User.TenantID, stateString(alias, "email")); err != nil {
 				return err
 			}
+			if !flowSettings.SendFromAliases && !strings.EqualFold(strings.TrimSpace(fromEmail), stateString(stateMap(state, "user"), "email")) {
+				return fail(http.StatusForbidden, "ALIAS_SENDING_DISABLED", "Sending from aliases is disabled by organization mail-flow policy")
+			}
+			if allowed, _ := s.domainOutboundAllowed(r.Context(), sess.User.TenantID, fromEmail); !allowed {
+				return fail(http.StatusForbidden, "OUTBOUND_DOMAIN_DISABLED", "Sending from this domain is disabled by its routing policy")
+			}
 			fromPerson = aliasPerson(alias)
 			replyTo = s.identityReplyTo(r.Context(), sess.User.ID, fromEmail)
 		}
@@ -149,6 +159,15 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(to)+len(cc)+len(bcc) > 50 {
 			return fail(http.StatusBadRequest, "TOO_MANY_RECIPIENTS", "A message can have at most 50 recipients")
+		}
+		allRecipients := append(append(append([]any{}, to...), cc...), bcc...)
+		if err := s.enforcePlusAddressing(r.Context(), sess.User.TenantID, allRecipients, flowSettings.PlusAddressing); err != nil {
+			return err
+		}
+		if at := strings.LastIndex(fromEmail, "@"); at >= 0 {
+			if err := s.checkReplyAllStorm(r.Context(), sess.User.TenantID, fromEmail[at+1:], fromEmail, len(allRecipients), flowSettings); err != nil {
+				return err
+			}
 		}
 		subject := truncate(body.Subject, 500)
 		bodyText := ""

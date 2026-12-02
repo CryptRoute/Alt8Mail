@@ -5738,5 +5738,13 @@
   "ui.settings.server-key-export-confirm": "تصدير المفتاح الخاص",
   "ui.settings.server-key-export-downloaded": "تم تصدير المفتاح الخاص",
   "ui.compose.client-e2ee-attachment-note": "سيتم تشفير {count} مرفق/مرفقات في هذا المتصفح مع الرسالة · الحد الأقصى {limit}.",
-  "ui.settings.client-key-aliases-many": "مفتاح المتصفح يغطي {count} من العناوين المملوكة."
+  "ui.settings.client-key-aliases-many": "مفتاح المتصفح يغطي {count} من العناوين المملوكة.",
+  "mail.recall.title": "استدعاء الرسالة",
+  "mail.recall.body": "هل تريد استدعاء هذه الرسالة من المستلمين الداخليين؟ لا يمكن استدعاء المستلمين الخارجيين.",
+  "mail.recall.confirm": "استدعاء",
+  "mail.recall.requested": "تم طلب الاستدعاء",
+  "mail.recall.partial": "تمت الاستدعاء جزئيًا",
+  "mail.recall.external": "يمكن استرداد الرسائل فقط للرسائل المرسلة داخل مؤسستك.",
+  "mail.recall.toast": "تم استدعاء صندوق البريد {count}",
+  "mail.recall.toastPlural": "تم استرجاع صناديق البريد {count}"
 }

@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 exporteer-wachtzin",
   "ui.settings.server-key-export-passphrase-help": "Gebruik minimaal 8 tekens. U heeft deze wachtzin nodig bij het importeren van de gedownloade bundle in uw browser.",
   "ui.settings.server-key-export-confirm": "Exporteer privésleutel",
-  "ui.settings.server-key-export-downloaded": "Privaatsleutel geëxporteerd"
+  "ui.settings.server-key-export-downloaded": "Privaatsleutel geëxporteerd",
+  "mail.recall.title": "Herroepingsbericht",
+  "mail.recall.body": "Dit bericht ophalen bij interne ontvangers? Externe ontvangers kunnen niet worden teruggehaald.",
+  "mail.recall.confirm": "Terugroepen",
+  "mail.recall.requested": "Terugroepactie aangevraagd",
+  "mail.recall.partial": "Herinner gedeeltelijk voltooid",
+  "mail.recall.external": "Herinneren is alleen beschikbaar voor berichten die binnen uw organisatie zijn verzonden.",
+  "mail.recall.toast": "{count} mailbox teruggeroepen",
+  "mail.recall.toastPlural": "{count}-mailboxen teruggeroepen"
 }

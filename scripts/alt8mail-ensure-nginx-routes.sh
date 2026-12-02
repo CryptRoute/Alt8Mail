@@ -72,10 +72,10 @@ fi
   for path in "${snippet_routes[@]}"; do
     body=""
     [[ "$path" == "/upload/" ]] && body='        client_max_body_size 12m;\n'
-    printf 'location ^~ %s {\n        proxy_pass http://%s;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header X-Forwarded-Proto $scheme;\n%b    }\n' "$path" "$UPSTREAM" "$body"
+    printf 'location ^~ %s {\n        proxy_pass http://%s;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $a8m_upstream_ip;\n        proxy_set_header X-Forwarded-For $a8m_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n%b    }\n' "$path" "$UPSTREAM" "$body"
   done
   for path in "${snippet_exact_routes[@]}"; do
-    printf 'location = %s {\n        proxy_pass http://%s;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 60s;\n        proxy_send_timeout 60s;\n    }\n' "$path" "$UPSTREAM"
+    printf 'location = %s {\n        proxy_pass http://%s;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $a8m_upstream_ip;\n        proxy_set_header X-Forwarded-For $a8m_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 60s;\n        proxy_send_timeout 60s;\n    }\n' "$path" "$UPSTREAM"
   done
 } > "$SNIPPET"
 chmod 0644 "$SNIPPET"

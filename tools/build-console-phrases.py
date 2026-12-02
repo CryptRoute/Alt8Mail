@@ -22,6 +22,7 @@ LOWERCASE_LABELS = {
     "forward", "archive", "trash", "spam", "inbox", "today", "yesterday", "tomorrow",
     "loading", "working", "overview", "settings", "account", "security",
     "connector", "connectors", "total", "reports", "runs", "rules", "invalid", "unsupported",
+    "group", "groups", "member", "members", "resource", "resources", "computed",
 }
 
 
@@ -47,6 +48,10 @@ def add(t):
     if re.search(r"\b(?:function\s*\(|const\s+[A-Za-z_$]|classList\.|dataset\.)", t):
         return
     if re.search(r"(?:border-|background-|font-|margin-|padding-|grid-template)", t):
+        return
+    # Class attribute lists are picked up by the quoted-string pass; they are
+    # never rendered copy.
+    if t.islower() and re.match(r"^(?:input|select|table|rule-row)(?:$| )", t):
         return
     if re.search(r"\bui\.| \? .* : ", t):
         return
@@ -100,9 +105,9 @@ for file in files:
         add(cleaned)
     for match in re.finditer(r"\b(?:placeholder|aria-label|title|alt)\s*=\s*[\"']([^\"']{2,240})[\"']", source):
         add(match.group(1))
-    for match in re.finditer(r'"([^"\n]{2,240})"', source):
+    for match in re.finditer(r'(?<!class=)"([^"\n]{2,240})"', source):
         add(match.group(1))
-    for match in re.finditer(r"'([^'\n]{2,240})'", source):
+    for match in re.finditer(r"(?<!class=')'([^'\n]{2,240})'", source):
         add(match.group(1))
     # Control and administration views build most of their markup with
     # template literals. Extract the human text between tags and around
@@ -340,12 +345,106 @@ phrases.update({
     "Copied {count} message to {folder}", "Copied {count} messages to {folder}",
 })
 
+phrases.update({
+    # Admin single sign-on and cross-organization grant messages. These are
+    # returned by the API or used in the login redirect rather than appearing
+    # as literals in a template, so they are listed explicitly.
+    "Single sign-on", "SAML single sign-on",
+    "Single sign-on is not configured", "Admin single sign-on needs a public admin URL",
+    "That email domain is not allowed for single sign-on",
+    "Enter your work email to continue with single sign-on",
+    "This account does not have access to the administration console",
+    "This account is suspended or closed", "The organization for this account is unavailable",
+    "This network is not allowed to access the administration console",
+    "Too many single sign-on attempts. Try again later.",
+    "The identity provider could not be reached", "The identity provider did not complete sign-in",
+    "The identity provider response is incomplete",
+    "The identity provider could not complete the sign-in exchange",
+    "The identity provider did not return an identity token",
+    "The identity provider returned an invalid identity token",
+    "The identity provider response did not match this sign-in request",
+    "The identity provider returned unreadable identity claims",
+    "The identity provider signed in a different account than the one requested",
+    "The identity provider did not verify the email address",
+    "Your organization requires multi-factor authentication, but the identity provider did not assert a second factor",
+    "The SAML response must use HTTP POST", "The SAML response could not be read",
+    "The SAML response did not match a sign-in request",
+    "SAML single sign-on is not available", "The SAML response could not be verified",
+    "SAML single sign-on is not available. Check the identity provider metadata.",
+    "The identity provider does not offer the SAML HTTP-Redirect binding",
+    "Could not start single sign-on", "Could not create the SAML sign-in request",
+    "Could not build the SAML redirect", "Could not create an admin session",
+    "Register the admin console callback as an additional allowed redirect URI at the identity provider. Admin sign-in is separate from webmail and never auto-provisions an administrator.",
+    "Admin console callback", "Admin SP metadata", "Admin ACS URL",
+    "Enter the administrator's work email", "No active user account matches that email",
+    "That user account is not active", "System administrators already have access to every organization",
+    "You cannot grant administration access to your own account",
+    "Use a role assignment for a user in this organization",
+    "Choose a role from this organization", "Choose a role or at least one permission",
+    "Choose a valid access expiry", "Access must expire in the future",
+    "Access cannot be granted for more than five years",
+    "Could not save cross-organization access", "Choose an administrator to revoke",
+    "That cross-organization grant no longer exists", "Could not revoke cross-organization access",
+    "Granted cross-organization administrator access", "Revoked cross-organization administrator access",
+    "Switched active organization", "No grant for the target organization",
+    "Client IP is outside the organization allowlist",
+    "You do not have access to this organization",
+    "You do not have administrator permissions in this organization",
+    "This network is not allowed to access that organization",
+    "Could not verify organization access", "Could not load organization permissions",
+    "Cross-organization access", "Grant access", "Granted", "Manage access",
+    "Ownership verification",
+    "{records} record is missing. Mail from this domain is not protected and cannot be fully verified.",
+    "{records} records are missing. Mail from this domain is not protected and cannot be fully verified.",
+    "Manage cross-organization access", "Grant or revoke another administrator's access to this organization.",
+    "Let an administrator from another Alt8Mail organization manage this one, without changing their home-organization role.",
+    "The person must already have an Alt8Mail account in another organization.",
+    "Custom roles use only their granted permissions.", "Leave blank for an ongoing grant.",
+    "Full organization administrator", "No expiry", "Administrator email",
+    "Role in this organization", "Expires", "Granted",
+    "No one from another organization can administer this one.",
+    "Revoke cross-organization access", "will immediately lose access to this organization. Active sessions recalculate on their next request.",
+    "Cross-organization access granted", "Cross-organization access revoked",
+    "An organization owner can grant access to another organization from Roles & access.",
+    "You can administer the organization your account belongs to. An organization owner can grant access to another organization from Roles & access.",
+    "You have been granted administration access to this organization. An owner can revoke it from Roles & access.",
+    "Location", "Unavailable", "Sign-in location", "GeoIP", "Local GeoIP database",
+    "You will be redirected to your organization's identity provider. Your administrator account must already exist.",
+    "Allowed domains:", "Enter your work email to continue with single sign-on",
+    "The identity provider could not be reached", "Redirecting...",
+    "This sign-in request did not originate in this browser",
+    "SSO state is invalid, expired or already used", "missing SSO state",
+    "SAML single sign-on is not configured", "Single sign-on is not configured",
+    "GeoIP configured", "GeoIP not configured",
+    "Single sign-on is not available. Check the identity provider metadata.",
+    "The identity provider did not complete sign-in", "The identity provider response is incomplete",
+    "The identity provider could not complete the sign-in exchange",
+    "The identity provider did not return an identity token",
+    "The identity provider returned an invalid identity token",
+    "The identity provider returned unreadable identity claims",
+    "The identity provider signed in a different account than the one requested",
+    "The identity provider did not verify the email address",
+    "Your organization requires multi-factor authentication, but the identity provider did not assert a second factor",
+    "{page} of {pages} groups shown",
+    "Step {step} of {steps} · {label}",
+    "Choose an action",
+    "{count} condition", "{count} conditions", "{count} action", "{count} actions",
+    "{count} exception", "{count} exceptions",
+    "All groups", "All resources", "Rooms",
+    "{count} seats",
+    "{count} booking · {minutes} min", "{count} bookings · {minutes} min",
+    "+{count} nested group", "+{count} nested groups",
+    "Create distribution and security groups; membership changes are audited.",
+    "Transport rules run in order; every match and action is logged.",
+    "Compose delegated roles from permissions; privileged actions stay guarded.",
+})
+
 clean = set()
 for text in phrases:
     text = text.strip()
     if not text:
         continue
-    if text[0] in "{}%":
+    if text[0] in "{}%" or text.startswith("+{"):
         clean.add(text)
         continue
     if not text[0].isalpha():

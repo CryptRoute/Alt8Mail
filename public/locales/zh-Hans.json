@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 导出密码短语",
   "ui.settings.server-key-export-passphrase-help": "使用至少 8 个字符。在将下载的捆绑包导入浏览器时，您将需要此密码短语。",
   "ui.settings.server-key-export-confirm": "导出私钥",
-  "ui.settings.server-key-export-downloaded": "私钥已导出"
+  "ui.settings.server-key-export-downloaded": "私钥已导出",
+  "mail.recall.title": "撤回消息",
+  "mail.recall.body": "要从内部收件人处撤回此邮件吗？外部收件人无法撤回。",
+  "mail.recall.confirm": "回忆",
+  "mail.recall.requested": "已请求召回",
+  "mail.recall.partial": "部分完成的回忆",
+  "mail.recall.external": "撤回仅适用于在您组织内发送的邮件。",
+  "mail.recall.toast": "{count} 邮箱已撤回",
+  "mail.recall.toastPlural": "{count} 邮箱已召回"
 }

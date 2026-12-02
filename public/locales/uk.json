@@ -5518,5 +5518,13 @@
   "ui.settings.server-key-export-confirm": "Експортувати приватний ключ",
   "ui.settings.server-key-export-downloaded": "Приватний ключ експортовано",
   "ui.compose.client-e2ee-attachment-note": "{count} вкладення(ь) буде зашифровано в цьому браузері разом із повідомленням · ліміт {limit}.",
-  "ui.settings.client-key-aliases-many": "Ключ браузера охоплює {count} адрес, яким ви володієте."
+  "ui.settings.client-key-aliases-many": "Ключ браузера охоплює {count} адрес, яким ви володієте.",
+  "mail.recall.title": "Відкликати повідомлення",
+  "mail.recall.body": "Скасувати надсилання цього повідомлення внутрішнім отримувачам? Зовнішнім отримувачам повідомлення скасувати неможливо.",
+  "mail.recall.confirm": "Пригадати",
+  "mail.recall.requested": "Запит на відкликання",
+  "mail.recall.partial": "Пам'ятати частково завершене",
+  "mail.recall.external": "Відкликання доступне лише для повідомлень, надісланих у межах вашої організації.",
+  "mail.recall.toast": "Поштова скринька {count} відкликано",
+  "mail.recall.toastPlural": "Поштові скриньки {count} відкликано"
 }

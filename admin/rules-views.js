@@ -132,43 +132,30 @@ function paintRules() {
   const enabled = rulesState.rules.filter((rule) => rule.enabled && rule.validationState !== "unsupported").length;
   const unsupported = rulesState.rules.filter((rule) => rule.validationState === "unsupported").length;
   $("#viewRoot").innerHTML = `
-    <div class="view-head">
-      <div>
-        <h1>Transport rules</h1>
-        <p>Tenant-wide mail flow rules evaluated in priority order. Block, redirect, add recipients, modify headers or add a disclaimer before delivery.</p>
-      </div>
-      <div class="view-actions">
-        ${can("mailflow.manage") ? `<button class="btn secondary" type="button" data-rule-template-menu>${icon("sparkles")}Templates</button><button class="btn primary" type="button" data-rule-add>${icon("plus")}Add a rule</button>` : ""}
-      </div>
-    </div>
-    <div class="rule-summary">
-      <span class="rule-summary-chip">${icon("shield")}<b>${rulesState.total}</b> rules</span>
-      <span class="rule-summary-chip">${icon("play")}<b>${enabled}</b> active on this page</span>
-      ${unsupported ? `<span class="rule-summary-chip is-warning">${icon("alert")}<b>${unsupported}</b> unsupported</span>` : ""}
-      <span class="rule-summary-note">Rules run at the SMTP edge before Rspamd. Changes apply within one refresh cycle.</span>
-    </div>
-    <div class="toolbar rule-toolbar">
-      <div class="search-box">${icon("search")}<input id="ruleSearch" type="search" value="${esc(rulesState.q)}" placeholder="Search rule names or descriptions…" aria-label="Search transport rules"></div>
-      <select id="ruleStatusFilter" aria-label="Filter by rule status">
+    <header class="page-head"><div>
+      <h1 class="page-title">Transport rules</h1>
+      <p class="page-sub"><b>${rulesState.total.toLocaleString()}</b> <span>rules</span> <span class="sep">·</span> <b>${enabled}</b> <span>active on this page</span>${unsupported ? ` <span class="sep">·</span> <span class="rule-unsupported">${unsupported} unsupported</span>` : ""}</p>
+    </div>${can("mailflow.manage") ? `<div class="head-actions"><button class="btn secondary" type="button" data-rule-template-menu>${icon("sparkles")}Templates</button><button class="btn primary" type="button" data-rule-add>${icon("plus")}Add a rule</button></div>` : ""}</header>
+    <div class="toolbar">
+      <div class="toolbar-search">${icon("search")}<input class="input" id="ruleSearch" type="search" value="${esc(rulesState.q)}" placeholder="Search rule names or descriptions" aria-label="Search transport rules"></div>
+      <select class="select" id="ruleStatusFilter" aria-label="Filter by rule status">
         <option value="">All statuses</option>
         <option value="enabled" ${rulesState.status === "enabled" ? "selected" : ""}>Enabled</option>
         <option value="disabled" ${rulesState.status === "disabled" ? "selected" : ""}>Disabled</option>
         <option value="unsupported" ${rulesState.status === "unsupported" ? "selected" : ""}>Unsupported</option>
         <option value="warning" ${rulesState.status === "warning" ? "selected" : ""}>Warning</option>
       </select>
-      <button class="btn small secondary" type="button" data-rule-refresh>${icon("refresh")}Refresh</button>
-      <span class="spacer"></span>
-      <span class="muted">${rulesState.total} rule${rulesState.total === 1 ? "" : "s"}</span>
+      <button class="btn secondary" type="button" data-rule-refresh>${icon("refresh")}Refresh</button>
+      <span class="toolbar-spacer"></span>
+      <span class="toolbar-count"><b>${rulesState.total.toLocaleString()}</b> <span>rules</span></span>
     </div>
     <div class="table-wrap">
-      <div class="table-scroll">
-        <table class="data rule-table">
-          <thead><tr><th>Status</th><th>Rule</th><th>Priority</th><th>Conditions</th><th>Actions</th><th>Last execution</th><th>Support</th><th></th></tr></thead>
-          <tbody id="ruleTableRows">${ruleRows()}</tbody>
-        </table>
-      </div>
-      ${rulePager()}
-    </div>`;
+      <table class="table rule-table" aria-label="Transport rules">
+        <thead><tr><th>Status</th><th>Rule</th><th class="num">Priority</th><th>Conditions</th><th>Actions</th><th>Last execution</th><th>Support</th><th class="row-action"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody id="ruleTableRows">${ruleRows()}</tbody>
+      </table>
+    </div>
+    ${rulePager()}`;
 }
 
 function ruleRows() {
@@ -176,23 +163,23 @@ function ruleRows() {
     return `<tr><td colspan="8"><div class="empty">${icon("shield")}<h3>No transport rules yet</h3><p>Add a rule or start from a template to control how mail enters and leaves your organization.</p>${can("mailflow.manage") ? `<button class="btn primary" type="button" data-rule-add>${icon("plus")}Add a rule</button>` : ""}</div></td></tr>`;
   }
   return rulesState.rules.map((rule) => `
-    <tr class="clickable" tabindex="0" data-rule-view="${esc(rule.id)}">
+    <tr class="is-clickable" tabindex="0" data-rule-view="${esc(rule.id)}">
       <td>${ruleStatusBadge(rule)}</td>
-      <td><b>${esc(rule.name)}</b><div class="cell-sub">${rule.stopProcessing ? "Stops processing" : "Continues to next rule"} · ${formatBytes(rule.sizeBytes || 0)}${rule.description ? " · " + esc(rule.description) : ""}</div></td>
-      <td>${Number(rule.priority || 0)}</td>
+      <td><b data-i18n-ignore>${esc(rule.name)}</b><div class="cell-sub"><span>${rule.stopProcessing ? "Stops processing" : "Continues to next rule"}</span>${rule.description ? ` · <span data-i18n-ignore>${esc(rule.description)}</span>` : ""}</div></td>
+      <td class="num">${Number(rule.priority || 0)}</td>
       <td><span class="rule-cell-text">${esc(ruleConditionSummary(rule))}</span></td>
       <td><span class="rule-cell-text">${esc(ruleActionSummary(rule))}</span></td>
-      <td>${rule.lastExecutedAt ? formatDate(rule.lastExecutedAt, { time: true }) : "Never"}<div class="cell-sub">${esc(rule.lastExecutionStatus || "")}</div></td>
+      <td><span class="signin">${rule.lastExecutedAt ? formatDate(rule.lastExecutedAt, { time: true }) : "Never"}</span><div class="cell-sub">${esc(rule.lastExecutionStatus || "")}</div></td>
       <td>${rule.unsupportedReason ? `<span class="badge suspended">Unsupported</span><div class="cell-sub" title="${esc(rule.unsupportedReason)}">${esc(rule.unsupportedReason.length > 50 ? rule.unsupportedReason.slice(0, 50) + "…" : rule.unsupportedReason)}</div>` : `<span class="badge active">${esc(ruleValidationLabel(rule))}</span>`}</td>
-      <td class="rule-row-actions">
-        ${can("mailflow.manage") ? `<button class="icon-button" type="button" data-rule-move="${esc(rule.id)}" data-rule-direction="up" aria-label="Move rule up">${icon("arrow-up")}</button><button class="icon-button" type="button" data-rule-move="${esc(rule.id)}" data-rule-direction="down" aria-label="Move rule down">${icon("arrow-down")}</button><button class="btn small ghost" type="button" data-rule-edit="${esc(rule.id)}">Edit</button><button class="btn small ghost" type="button" data-rule-dry-run="${esc(rule.id)}">Dry run</button>` : ""}
+      <td class="row-action">
+        ${can("mailflow.manage") ? `<div class="row-actions"><button class="icon-button" type="button" data-rule-move="${esc(rule.id)}" data-rule-direction="up" title="Move rule up" aria-label="Move rule up">${icon("arrow-up")}</button><button class="icon-button" type="button" data-rule-move="${esc(rule.id)}" data-rule-direction="down" title="Move rule down" aria-label="Move rule down">${icon("arrow-down")}</button><button class="icon-button" type="button" data-rule-edit="${esc(rule.id)}" title="Edit rule" aria-label="Edit ${esc(rule.name)}">${icon("sliders")}</button><button class="icon-button" type="button" data-rule-dry-run="${esc(rule.id)}" title="Dry run" aria-label="Dry run ${esc(rule.name)}">${icon("play")}</button></div>` : ""}
       </td>
     </tr>`).join("");
 }
 
 function rulePager() {
   const pages = Math.max(1, Math.ceil(rulesState.total / rulesState.limit));
-  return `<div class="pagination"><span>Page ${rulesState.page} of ${pages} · ${rulesState.total} total</span><span style="display:flex;gap:5px"><button class="btn small secondary" type="button" data-rule-page="prev" ${rulesState.page <= 1 ? "disabled" : ""}>Previous</button><button class="btn small secondary" type="button" data-rule-page="next" ${rulesState.page >= pages ? "disabled" : ""}>Next</button></span></div>`;
+  return `<div class="table-foot"><span>Page ${rulesState.page} of ${pages} · ${rulesState.total.toLocaleString()} total</span><span class="pagination"><button class="pager-btn" type="button" data-rule-page="prev" ${rulesState.page <= 1 ? "disabled" : ""} aria-label="Previous page">‹</button><button class="pager-btn" type="button" aria-current="page">${rulesState.page}</button><button class="pager-btn" type="button" data-rule-page="next" ${rulesState.page >= pages ? "disabled" : ""} aria-label="Next page">›</button></span></div>`;
 }
 
 function bindRulesDelegation() {
@@ -220,6 +207,14 @@ function bindRulesDelegation() {
     if (event.target.closest("button, a")) return;
     const row = event.target.closest("[data-rule-view]");
     if (row) openRuleDrawer(row.dataset.ruleView);
+  });
+  root.addEventListener("keydown", (event) => {
+    if (state.view !== "rules") return;
+    const row = event.target.closest("[data-rule-view]");
+    if (!row || event.target !== row) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openRuleDrawer(row.dataset.ruleView);
   });
   root.addEventListener("input", (event) => {
     if (state.view !== "rules" || event.target.id !== "ruleSearch") return;
@@ -434,6 +429,7 @@ function openRuleWizard(rule) {
   openModal({
     title: rule?.id ? "Edit transport rule" : "Add a transport rule",
     subtitle: "Conditions are evaluated in priority order at the SMTP edge.",
+    iconName: "sliders",
     wide: true,
     body: `<div id="ruleWizardPanel"></div>`,
     footer: `<div id="ruleWizardFoot"></div>`
@@ -445,19 +441,27 @@ function ruleWizardSteps() {
   return ["Conditions and actions", "Rule settings", "Review and finish"];
 }
 
+function ruleWizardStepsBar() {
+  const wizard = rulesState.wizard;
+  const details = ["Match and act", "Priority and window", "Check before saving"];
+  return `<div class="rule-steps" role="list" aria-label="Rule setup steps">${ruleWizardSteps().map((label, index) => `<div class="rule-step ${index === wizard.step ? "is-current" : index < wizard.step ? "is-done" : ""}" role="listitem"${index === wizard.step ? ' aria-current="step"' : ""}><span class="rule-step-num">${index < wizard.step ? "✓" : String(index + 1).padStart(2, "0")}</span><span class="rule-step-copy"><b>${label}</b><small>${details[index]}</small></span></div>`).join("")}</div>`;
+}
+
 function renderRuleWizard() {
   const wizard = rulesState.wizard;
   const panel = $("#ruleWizardPanel");
   const foot = $("#ruleWizardFoot");
   if (!wizard || !panel || !foot) return;
   const steps = ruleWizardSteps();
-  panel.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${steps.map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${ruleWizardStepPanel()}${wizard.error ? `<div class="wizard-error">${esc(wizard.error)}</div>` : ""}</div></div>`;
-  foot.innerHTML = `<button class="btn secondary" type="button" data-rule-wizard-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-rule-wizard-next>${wizard.step === steps.length - 1 ? "Save rule" : "Next"}</button>`;
+  panel.innerHTML = `${ruleWizardStepsBar()}${ruleWizardStepPanel()}${wizard.error ? `<div class="modal-error">${esc(wizard.error)}</div>` : ""}`;
+  foot.innerHTML = `<span class="modal-foot-note">Step ${wizard.step + 1} of ${steps.length} · ${steps[wizard.step]}</span><div class="modal-foot-actions"><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn secondary" type="button" data-rule-wizard-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><button class="btn primary" type="button" data-rule-wizard-next>${wizard.step === steps.length - 1 ? "Save rule" : "Next"}</button></div>`;
+  $("[data-modal-close]", foot)?.addEventListener("click", () => closeModal());
   $("[data-rule-wizard-back]")?.addEventListener("click", () => { captureRuleWizard(); if (rulesState.wizard.step > 0) rulesState.wizard.step -= 1; rulesState.wizard.error = ""; renderRuleWizard(); });
   $("[data-rule-wizard-next]")?.addEventListener("click", async () => {
     captureRuleWizard();
     if (!rulesState.wizard.name.trim()) { rulesState.wizard.error = "A rule name is required."; renderRuleWizard(); return; }
-    if (!rulesState.wizard.conditions.length && !rulesState.wizard.actions.length) { rulesState.wizard.error = "Add at least one condition and one action."; renderRuleWizard(); return; }
+    if (!rulesState.wizard.conditions.length) { rulesState.wizard.error = "Add at least one condition so the rule can match a message."; renderRuleWizard(); return; }
+    if (!effectiveRuleActions().length) { rulesState.wizard.error = "Add at least one action to tell the milter what to do with a matching message."; renderRuleWizard(); return; }
     if (rulesState.wizard.step < steps.length - 1) {
       rulesState.wizard.step += 1;
       rulesState.wizard.error = "";
@@ -469,8 +473,12 @@ function renderRuleWizard() {
   });
   $$("[data-rule-edit-step]").forEach((button) => button.addEventListener("click", () => { captureRuleWizard(); rulesState.wizard.step = Number(button.dataset.ruleEditStep) || 0; renderRuleWizard(); }));
   bindRuleWizardStep();
-  const focus = $(".wizard-panel input, .wizard-panel select, .wizard-panel textarea");
+  const focus = $("#ruleWizardPanel .modal-field input, #ruleWizardPanel .rule-row select, #ruleWizardPanel .rule-row input");
   if (focus) setTimeout(() => focus.focus(), 30);
+}
+
+function effectiveRuleActions() {
+  return (rulesState.wizard?.actions || []).filter((action) => action && action.type);
 }
 
 function ruleWizardStepPanel() {
@@ -486,21 +494,23 @@ function ruleSelectOptions(entries, selected) {
 
 function ruleConditionRows(kind, rows) {
   return rows.map((condition, index) => `
-    <div class="rule-condition-row" data-rule-condition-row data-rule-kind="${kind}" data-rule-index="${index}">
-      <select data-rule-field aria-label="Condition field">${ruleSelectOptions(RULE_FIELDS, condition.field)}</select>
-      <select data-rule-operator aria-label="Condition operator">${ruleSelectOptions(RULE_OPERATORS, condition.operator)}</select>
-      <input data-rule-header value="${esc(condition.header || "")}" placeholder="Header name" aria-label="Header name" ${condition.field === "header" ? "" : "hidden"}>
-      <input data-rule-value value="${esc(condition.value || (condition.values || []).join(", "))}" placeholder="Value (comma-separate list operators)" aria-label="Condition value">
-      <button class="icon-button" type="button" data-rule-remove-row aria-label="Remove condition">${icon("x")}</button>
+    <div class="rule-row rule-condition-row" data-rule-condition-row data-rule-kind="${kind}" data-rule-index="${index}">
+      <span class="rule-row-index">${String(index + 1).padStart(2, "0")}</span>
+      <select class="select rule-field" data-rule-field aria-label="Condition field">${ruleSelectOptions(RULE_FIELDS, condition.field)}</select>
+      <select class="select rule-operator" data-rule-operator aria-label="Condition operator">${ruleSelectOptions(RULE_OPERATORS, condition.operator)}</select>
+      <input class="input rule-header" data-rule-header value="${esc(condition.header || "")}" placeholder="Header name" aria-label="Header name" ${condition.field === "header" ? "" : "hidden"}>
+      <input class="input rule-value" data-rule-value value="${esc(condition.value || (condition.values || []).join(", "))}" placeholder="Value (comma-separate list operators)" aria-label="Condition value">
+      <button class="icon-btn" type="button" data-rule-remove-row aria-label="Remove condition">${icon("x")}</button>
     </div>`).join("");
 }
 
 function ruleActionRows(rows) {
   return rows.map((action, index) => `
-    <div class="rule-action-row" data-rule-action-row data-rule-index="${index}">
-      <select data-rule-action-type aria-label="Action type">${ruleSelectOptions(RULE_ACTION_TYPES, action.type)}</select>
-      ${ruleActionInputs(action)}
-      <button class="icon-button" type="button" data-rule-remove-action aria-label="Remove action">${icon("x")}</button>
+    <div class="rule-row rule-action-row" data-rule-action-row data-rule-index="${index}">
+      <span class="rule-row-index">${String(index + 1).padStart(2, "0")}</span>
+      <select class="select rule-action-type" data-rule-action-type aria-label="Action type">${ruleSelectOptions(RULE_ACTION_TYPES, action.type)}</select>
+      <div class="rule-params">${ruleActionInputs(action)}</div>
+      <button class="icon-btn" type="button" data-rule-remove-action aria-label="Remove action">${icon("x")}</button>
     </div>`).join("");
 }
 
@@ -532,37 +542,69 @@ function ruleActionInputs(action) {
 
 function ruleWizardConditionsStep() {
   const wizard = rulesState.wizard;
-  return `<div class="wizard-panel"><h3>Set rule conditions</h3><p>All conditions must match. Exceptions suppress the rule when any exception matches. Actions run in the order shown.</p>
-    <div class="field-row"><label class="field"><span>Rule name</span><input id="ruleWizardName" value="${esc(wizard.name)}" maxlength="120" placeholder="Block external invoices"></label><label class="field"><span>Description</span><input id="ruleWizardDescription" value="${esc(wizard.description)}" maxlength="1000" placeholder="What this rule protects"></label></div>
-    <div class="rule-wizard-section"><div class="rule-wizard-section-head"><h4>Apply this rule if</h4><button class="btn small secondary" type="button" data-rule-add-condition>${icon("plus")}Condition</button></div><div class="rule-condition-list">${ruleConditionRows("conditions", wizard.conditions)}</div></div>
-    <div class="rule-wizard-section"><div class="rule-wizard-section-head"><h4>Do the following</h4><button class="btn small secondary" type="button" data-rule-add-action>${icon("plus")}Action</button></div><div class="rule-action-list">${ruleActionRows(wizard.actions)}</div><div class="wizard-note">Supported actions run through the Go milter. Unsupported combinations are saved as drafts with a reason and are never deployed.</div></div>
-    <div class="rule-wizard-section"><div class="rule-wizard-section-head"><h4>Except if</h4><button class="btn small secondary" type="button" data-rule-add-exception>${icon("plus")}Exception</button></div><div class="rule-condition-list">${wizard.exceptions.length ? ruleConditionRows("exceptions", wizard.exceptions) : `<div class="empty-mini">No exceptions. Add one to suppress this rule for trusted senders or messages.</div>`}</div></div>
+  const conditionCount = wizard.conditions.length;
+  const actionCount = wizard.actions.length;
+  return `<div class="rule-wizard-panel">
+    <div class="modal-tip">${icon("info", "icon-sm")}<span>All conditions must match. Exceptions suppress the rule. Actions run in the order shown.</span></div>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Rule identity</h3><span>Required</span></div>
+      <div class="modal-grid">
+        <label class="modal-field"><span>Rule name</span><input class="input" id="ruleWizardName" value="${esc(wizard.name)}" maxlength="120" placeholder="Block external invoices"></label>
+        <label class="modal-field"><span>Description <em>optional</em></span><input class="input" id="ruleWizardDescription" value="${esc(wizard.description)}" maxlength="1000" placeholder="What this rule protects"></label>
+      </div>
+    </section>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Apply this rule if</h3><div class="rule-head-actions"><span>${conditionCount} condition${conditionCount === 1 ? "" : "s"}</span><button class="btn small secondary" type="button" data-rule-add-condition>${icon("plus")}Condition</button></div></div>
+      <div class="rule-rows">${conditionCount ? ruleConditionRows("conditions", wizard.conditions) : `<div class="rule-empty">Add at least one condition so the rule can match a message.</div>`}</div>
+    </section>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Do the following</h3><div class="rule-head-actions"><span>${actionCount} action${actionCount === 1 ? "" : "s"}</span><button class="btn small secondary" type="button" data-rule-add-action>${icon("plus")}Action</button></div></div>
+      <div class="rule-rows">${wizard.actions.length ? ruleActionRows(wizard.actions) : `<div class="rule-empty">Add an action to tell the milter what to do with a matching message.</div>`}</div>
+      <div class="modal-tip" style="margin-top:6px">${icon("info", "icon-sm")}<span>Supported actions run through the Go milter. Unsupported combinations are saved as drafts with a reason and are never deployed.</span></div>
+    </section>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Except if</h3><div class="rule-head-actions"><span>${wizard.exceptions.length} exception${wizard.exceptions.length === 1 ? "" : "s"}</span><button class="btn small secondary" type="button" data-rule-add-exception>${icon("plus")}Exception</button></div></div>
+      <div class="rule-rows">${wizard.exceptions.length ? ruleConditionRows("exceptions", wizard.exceptions) : `<div class="rule-empty">No exceptions. Add one to suppress this rule for trusted senders or messages.</div>`}</div>
+    </section>
   </div>`;
 }
 
 function ruleWizardSettingsStep() {
   const wizard = rulesState.wizard;
-  return `<div class="wizard-panel"><h3>Rule settings</h3><p>Priority is evaluated low to high. A matching rule with stop processing prevents later rules from running.</p>
-    <div class="field-row"><label class="field"><span>Priority</span><input id="ruleWizardPriority" type="number" min="0" max="100000" value="${esc(String(wizard.priority))}"></label><label class="field"><span>State</span><select id="ruleWizardEnabled"><option value="true" ${wizard.enabled ? "selected" : ""}>Enabled</option><option value="false" ${!wizard.enabled ? "selected" : ""}>Disabled</option></select></label></div>
-    <label class="report-check"><input id="ruleWizardStop" type="checkbox" ${wizard.stopProcessing ? "checked" : ""}><span>Stop processing after this rule matches</span></label>
-    <div class="field-row"><label class="field"><span>Active from (optional)</span><input id="ruleWizardActiveFrom" type="datetime-local" value="${esc(wizard.activeFrom)}"></label><label class="field"><span>Active to (optional)</span><input id="ruleWizardActiveTo" type="datetime-local" value="${esc(wizard.activeTo)}"></label></div>
-    <div class="wizard-note">You can leave the active window empty. Dates are stored in UTC and evaluated before conditions.</div>
+  return `<div class="rule-wizard-panel">
+    <div class="modal-tip">${icon("info", "icon-sm")}<span>Priority is evaluated low to high. A matching rule with stop processing prevents later rules from running.</span></div>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Evaluation</h3><span>Tenant-wide</span></div>
+      <div class="modal-grid">
+        <label class="modal-field"><span>Priority</span><input class="input" id="ruleWizardPriority" type="number" min="0" max="100000" value="${esc(String(wizard.priority))}"><small class="muted">Lower numbers run first.</small></label>
+        <label class="modal-field"><span>State</span><select class="select" id="ruleWizardEnabled"><option value="true" ${wizard.enabled ? "selected" : ""}>Enabled</option><option value="false" ${!wizard.enabled ? "selected" : ""}>Disabled</option></select></label>
+      </div>
+      <label class="rule-check"><input id="ruleWizardStop" type="checkbox" ${wizard.stopProcessing ? "checked" : ""}><span><b>Stop processing after this rule matches</b><small>Later rules will not run for a message that matches this rule.</small></span></label>
+    </section>
+    <section class="modal-section">
+      <div class="modal-section-head"><h3>Active window</h3><span>Optional</span></div>
+      <div class="modal-grid">
+        <label class="modal-field"><span>Active from</span><input class="input" id="ruleWizardActiveFrom" type="datetime-local" value="${esc(wizard.activeFrom)}"></label>
+        <label class="modal-field"><span>Active to</span><input class="input" id="ruleWizardActiveTo" type="datetime-local" value="${esc(wizard.activeTo)}"></label>
+      </div>
+      <div class="modal-tip" style="margin-top:8px">${icon("info", "icon-sm")}<span>You can leave the active window empty. Dates are stored in UTC and evaluated before conditions.</span></div>
+    </section>
   </div>`;
 }
 
 function ruleWizardReviewStep() {
   const wizard = rulesState.wizard;
   const validation = wizard.validation;
-  const conditions = wizard.conditions.map((condition) => `<div class="rule-condition-line">${icon("check")}<span>${esc(ruleConditionLine(condition))}</span></div>`).join("") || `<div class="empty-mini">No conditions.</div>`;
-  const actions = wizard.actions.map((action) => `<div class="rule-condition-line">${icon("play")}<span>${esc(ruleActionLine(action))}</span></div>`).join("") || `<div class="empty-mini">No actions.</div>`;
+  const conditions = wizard.conditions.map((condition) => `<div class="rule-condition-line">${icon("check")}<span>${esc(ruleConditionLine(condition))}</span></div>`).join("") || `<div class="rule-review-empty">No conditions.</div>`;
+  const actions = effectiveRuleActions().map((action) => `<div class="rule-condition-line">${icon("play")}<span>${esc(ruleActionLine(action))}</span></div>`).join("") || `<div class="rule-review-empty">No actions.</div>`;
   const exceptions = wizard.exceptions.map((condition) => `<div class="rule-condition-line">${icon("x")}<span>${esc(ruleConditionLine(condition))}</span></div>`).join("");
-  return `<div class="wizard-panel"><h3>Review and finish</h3><p>Check the order-sensitive behavior before saving.</p>
-    ${validation ? `<div class="rule-validation-banner ${["unsupported", "invalid"].includes(validation.state) ? "is-unsupported" : validation.state === "warning" ? "is-warning" : "is-valid"}">${icon(["unsupported", "invalid"].includes(validation.state) ? "alert" : "check")}<div><b>${validation.state === "unsupported" ? "Saved draft will not deploy" : validation.state === "invalid" ? "Fix these issues before saving" : validation.state === "warning" ? "Review warning" : "Configuration supported"}</b><p>${esc(validation.reason || (validation.errors || []).join("; ") || "All conditions and actions are supported.")}</p></div></div>` : `<div class="muted">Validating…</div>`}
+  return `<div class="rule-wizard-panel">
+    ${validation ? `<div class="rule-validation-banner ${["unsupported", "invalid"].includes(validation.state) ? "is-unsupported" : validation.state === "warning" ? "is-warning" : "is-valid"}">${icon(["unsupported", "invalid"].includes(validation.state) ? "alert" : "check")}<div><b>${validation.state === "unsupported" ? "Saved draft will not deploy" : validation.state === "invalid" ? "Fix these issues before saving" : validation.state === "warning" ? "Review warning" : "Configuration supported"}</b><p>${esc(validation.reason || (validation.errors || []).join("; ") || "All conditions and actions are supported.")}</p></div></div>` : `<div class="modal-tip">${icon("info", "icon-sm")}<span>Validating the rule against the milter capability matrix…</span></div>`}
     <div class="rule-review-grid">
-      <div class="rule-review-block"><div class="rule-review-head"><h4>Conditions</h4><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div>${conditions}</div>
-      <div class="rule-review-block"><div class="rule-review-head"><h4>Actions</h4><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div>${actions}</div>
-      ${exceptions ? `<div class="rule-review-block"><div class="rule-review-head"><h4>Exceptions</h4><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div>${exceptions}</div>` : ""}
-      <div class="rule-review-block"><div class="rule-review-head"><h4>Settings</h4><button class="btn small ghost" type="button" data-rule-edit-step="1">Edit</button></div><div class="detail-list"><div class="detail-row"><span>Priority</span><b>${Number(wizard.priority || 0)}</b></div><div class="detail-row"><span>Enabled</span><b>${wizard.enabled ? "Yes" : "No"}</b></div><div class="detail-row"><span>Stop processing</span><b>${wizard.stopProcessing ? "Yes" : "No"}</b></div><div class="detail-row"><span>Active window</span><b>${wizard.activeFrom || wizard.activeTo ? `${wizard.activeFrom || "Always"} → ${wizard.activeTo || "Always"}` : "Always"}</b></div></div></div>
+      <section class="rule-review-block"><div class="modal-section-head"><h3>Conditions</h3><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div><div class="rule-review-list">${conditions}</div></section>
+      <section class="rule-review-block"><div class="modal-section-head"><h3>Actions</h3><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div><div class="rule-review-list">${actions}</div></section>
+      ${exceptions ? `<section class="rule-review-block"><div class="modal-section-head"><h3>Exceptions</h3><button class="btn small ghost" type="button" data-rule-edit-step="0">Edit</button></div><div class="rule-review-list">${exceptions}</div></section>` : ""}
+      <section class="rule-review-block"><div class="modal-section-head"><h3>Settings</h3><button class="btn small ghost" type="button" data-rule-edit-step="1">Edit</button></div><div class="rule-review-settings"><div class="detail-list"><div class="detail-row"><span>Priority</span><b>${Number(wizard.priority || 0)}</b></div><div class="detail-row"><span>Enabled</span><b>${wizard.enabled ? "Yes" : "No"}</b></div><div class="detail-row"><span>Stop processing</span><b>${wizard.stopProcessing ? "Yes" : "No"}</b></div><div class="detail-row"><span>Active window</span><b>${wizard.activeFrom || wizard.activeTo ? `${wizard.activeFrom || "Always"} → ${wizard.activeTo || "Always"}` : "Always"}</b></div></div></div></section>
     </div>
   </div>`;
 }
@@ -646,7 +688,7 @@ function ruleWizardBody() {
     stopProcessing: wizard.stopProcessing,
     conditions: wizard.conditions,
     exceptions: wizard.exceptions,
-    actions: wizard.actions,
+    actions: effectiveRuleActions(),
     activeFrom: ruleDateISO(wizard.activeFrom),
     activeTo: ruleDateISO(wizard.activeTo)
   };

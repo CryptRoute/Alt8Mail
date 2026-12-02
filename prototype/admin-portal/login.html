@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sign in · Alt8Mail Admin Portal</title>
+  <link rel="icon" href="brand/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="login-body">
+  <main class="login">
+    <section class="login-brand" aria-label="Alt8Mail Admin portal">
+      <div class="login-top">
+        <img class="mark" src="brand/icon-512.png" alt="" width="28" height="28">
+        <div class="login-top-copy">
+          <img src="brand/logo-white.png" alt="Alt8Mail" width="80" height="20">
+          <span>Admin portal</span>
+        </div>
+      </div>
+
+      <div class="login-statement">
+        <span class="eyebrow">Administration</span>
+        <h1>Mail administration for Northstar Group.</h1>
+        <p>Users, domains, mail policy and audit in one console. Every administrator action is recorded.</p>
+        <div class="login-labels"><span>Identity</span><span>Mail policy</span><span>Audit</span></div>
+      </div>
+
+      <div class="login-system">
+        <span class="sys-state"><span class="dot good"></span>All systems operational</span>
+        <span>EU-West · checked 11:42</span>
+      </div>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-card">
+        <div class="login-card-top">
+          <span class="badge">Concept</span>
+          <select class="login-lang-select" aria-label="Language">
+            <option>English (US)</option>
+            <option>English (UK)</option>
+            <option>Deutsch</option>
+            <option>Français</option>
+          </select>
+        </div>
+
+        <h2>Sign in</h2>
+        <p class="login-sub">Administration console for <span class="login-org">Northstar Group</span>.</p>
+
+        <div class="login-form">
+          <button class="btn login-sso wide" type="button" onclick="location.href='index.html#/dashboard'">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="9" r="4.5"/><path d="m12 12 8 8M17 17l2-2M14 14l2-2"/></svg>
+            Continue with SSO
+          </button>
+          <div class="login-divider">or use your work email</div>
+          <form class="login-form" action="index.html#/dashboard" onsubmit="event.preventDefault();location.href='index.html#/dashboard'">
+            <div class="login-field">
+              <label for="loginEmail">Work email</label>
+              <input class="input" id="loginEmail" name="email" type="email" autocomplete="username" placeholder="you@northstar.com">
+            </div>
+            <div class="login-field">
+              <label for="loginPassword">Password</label>
+              <input class="input" id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Enter your password">
+            </div>
+            <div class="login-row">
+              <label class="login-check"><input type="checkbox" name="remember"> Remember this device</label>
+              <span class="muted" style="font-size:11px">Forgot password? Contact IT.</span>
+            </div>
+            <button class="btn primary wide" type="submit">Sign in</button>
+          </form>
+        </div>
+
+        <p class="login-help">Access is governed by your organization’s policy. Need an account? <a href="mailto:it@northstar.example">Contact an administrator</a>.</p>
+        <div class="login-foot"><span>Alt8Mail Admin portal</span><span>Prototype · dummy data</span></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -32,6 +32,34 @@ configured with `ALT8MAIL_SAML_IDP_METADATA_FILE` or
 `ALT8MAIL_SAML_IDP_METADATA_URL`; Alt8Mail reads it as a client, it is not an
 Alt8Mail endpoint.
 
+## Admin console SAML
+
+The customer admin console has a separate SAML service-provider registration.
+It reuses the deployment IdP metadata, SP certificate/key and email/MFA settings,
+but it never accepts a webmail assertion (and webmail never accepts an admin
+assertion). The admin service caches IdP metadata for 15 minutes (a changed local metadata
+file invalidates the cache immediately). The admin endpoints are relative to
+`ALT8MAIL_ADMIN_URL`, or to `ALT8MAIL_PUBLIC_URL + "/admin"` when the console is
+mounted there:
+
+| Endpoint | URL | Purpose |
+| --- | --- | --- |
+| Admin SP metadata | `<admin-base>/api/session/sso/saml/metadata` | Register this metadata (or URL) with the IdP. Its entity ID is the metadata URL. |
+| Admin ACS | `<admin-base>/api/session/sso/saml/acs` | HTTP-POST assertion consumer for the admin console. |
+| Admin start | `POST <admin-base>/api/session/sso/start` with `{"email":"...","protocol":"saml"}` | SP-initiated admin sign-in. |
+| Admin config | `GET <admin-base>/api/session/sso` | Public protocol/callback discovery; no secrets. |
+
+Register the admin ACS URL and metadata with the IdP in addition to the webmail
+SP. Admin SSO never provisions an administrator: the asserted email must belong
+to an active user with a home-tenant admin entitlement or an explicit
+cross-organization grant. The admin SAML entity ID is intentionally different
+from the webmail SP entity ID; do not point the IdP's existing webmail
+registration at the admin ACS.
+
+Admin SSO also enforces the tenant IP allowlist, requires MFA evidence when the
+tenant policy requires it, and stores single-use state bound to an HttpOnly
+browser cookie. IdP-initiated responses are not accepted.
+
 ## Required environment variables
 
 | Variable | Required | Purpose |

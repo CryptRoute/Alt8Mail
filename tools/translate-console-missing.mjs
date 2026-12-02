@@ -58,9 +58,16 @@ const phraseFilter = onlyFile
   : null;
 
 const placeholderPattern = /\{[A-Za-z0-9_]+\}|%(?:\d+\$)?[-+#0 ]*\d*(?:\.\d+)?[vTtbcdoOqxXUeEfFgGspw]/g;
+// "Lens" is the Alt8Mail product name, not a camera lens. Keep it out of the
+// machine translator so every locale ships the brand verbatim.
+const brandPattern = /\bAlt8Mail Lens\b|\bLens\b/g;
 function protect(text) {
   const values = [];
-  const protectedText = String(text).replace(placeholderPattern, (match) => {
+  let protectedText = String(text).replace(placeholderPattern, (match) => {
+    values.push(match);
+    return `XPHX${values.length - 1}X`;
+  });
+  protectedText = protectedText.replace(brandPattern, (match) => {
     values.push(match);
     return `XPHX${values.length - 1}X`;
   });
@@ -96,6 +103,8 @@ const FORCE_TRANSLATE = new Set([
   "forward", "archive", "trash", "spam", "inbox", "today", "yesterday", "tomorrow",
   "loading", "working", "overview", "settings", "account", "security",
   "connector", "connectors", "total", "reports", "runs", "rules", "invalid", "unsupported",
+  "group", "groups", "member", "members", "resource", "resources", "computed",
+  "Redirecting...", "Unavailable", "Granted", "Expires", "Location",
 ]);
 
 function keepEnglish(phrase) {

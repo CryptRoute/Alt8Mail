@@ -70,7 +70,7 @@ html.a8m-skin {
 	--btn-img-size: 20px;
 	--btn-size-s: 20px;
 	--btn-img-size-s: 16px;
-	--notebookbar-element-height: 60px;
+	--notebookbar-element-height: 84px;
 	--header-font-size: 12px;
 	--overflow-group-font-size: 0;
 	--tb-min-fs: 12px;
@@ -261,9 +261,22 @@ a[href*='collabora.com'] {
    Ribbon
    ------------------------------------------------------------------------- */
 
+/* The engine sizes the ruler to the full viewport, but the document map now
+   starts after the 38px left rail. The extra 38px made the page horizontally
+   scrollable; clicking a ribbon control near the right edge then scrolled the
+   whole editor left and hid the rail. */
+.a8m-skin .cool-ruler {
+	max-width: 100% !important;
+}
+
+html.a8m-skin,
+html.a8m-skin body {
+	overflow-x: hidden !important;
+}
+
 .a8m-skin .notebookbar-scroll-wrapper {
-	height: 64px !important;
-	min-height: 64px !important;
+	height: 84px !important;
+	min-height: 84px !important;
 	background: var(--a8m-ribbon) !important;
 	border-top: 1px solid var(--a8m-line) !important;
 	border-bottom: 1px solid var(--a8m-line) !important;
@@ -277,15 +290,15 @@ a[href*='collabora.com'] {
 .a8m-skin .notebookbar.ui-tabpage,
 .a8m-skin .ui-tabpage,
 .a8m-skin .ui-overflow-manager {
-	height: 64px !important;
-	min-height: 64px !important;
+	height: 84px !important;
+	min-height: 84px !important;
 	align-items: stretch !important;
 }
 
 .a8m-skin .notebookbar.ui-overflow-group,
 .a8m-skin .ui-overflow-group {
-	height: 64px !important;
-	min-height: 64px !important;
+	height: 84px !important;
+	min-height: 84px !important;
 	padding: 0 5px !important;
 	align-items: center !important;
 	border-inline-end: 1px solid var(--a8m-line) !important;
@@ -294,8 +307,8 @@ a[href*='collabora.com'] {
 
 .a8m-skin .ui-overflow-group-inner,
 .a8m-skin .ui-overflow-group-content {
-	height: 64px !important;
-	min-height: 64px !important;
+	height: 84px !important;
+	min-height: 84px !important;
 	align-items: center !important;
 }
 
@@ -308,7 +321,7 @@ a[href*='collabora.com'] {
 
 .a8m-skin .ui-separator.vertical {
 	width: 1px !important;
-	height: 34px !important;
+	height: 54px !important;
 	margin: 0 2px !important;
 	background: var(--a8m-line) !important;
 }
@@ -361,6 +374,193 @@ a[href*='collabora.com'] {
 .a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.has-dropdown,
 .a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.has-dropdown.has-label {
 	width: 38px !important;
+}
+
+/* Desktop-suite tabs keep names under their primary commands, as in
+   ONLYOFFICE. Home stays icon-first because the style strip already carries
+   the visual weight there. */
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled {
+	width: auto !important;
+	min-width: 62px !important;
+	height: 70px !important;
+	margin: 0 2px !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled .unobutton {
+	width: auto !important;
+	min-width: 60px !important;
+	max-width: 84px !important;
+	height: 70px !important;
+	padding: 4px 4px 3px !important;
+	border-radius: 3px !important;
+	display: flex !important;
+	flex-direction: column !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled .unobutton > img,
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled .unobutton .icon-maskable {
+	width: 22px !important;
+	height: 22px !important;
+	margin: 2px auto 0 !important;
+	flex: none !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled .unolabel {
+	display: block !important;
+	max-width: 80px !important;
+	padding: 2px 0 0 !important;
+	color: var(--a8m-text) !important;
+	font: 500 11px/1.12 var(--a8m-ui-font) !important;
+	text-align: center !important;
+	white-space: normal !important;
+	overflow-wrap: break-word !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.has-label,
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.has-dropdown,
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.has-dropdown.has-label {
+	width: auto !important;
+}
+
+/* Some commands render the name as a sibling of the icon button instead of
+   inside it. The engine grids those inline buttons as [icon][name], which puts
+   the name beside the icon. Stack them so every name sits under its icon. */
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.inline {
+	position: relative !important;
+	display: flex !important;
+	flex-direction: column !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	width: 84px !important;
+	min-width: 84px !important;
+	max-width: 84px !important;
+	height: 84px !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.inline > .unobutton {
+	width: 60px !important;
+	min-width: 60px !important;
+	height: 70px !important;
+	margin: 0 auto !important;
+	flex: 0 0 70px !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.inline > .unolabel {
+	position: absolute !important;
+	top: 35px !important;
+	left: 50% !important;
+	display: block !important;
+	width: 80px !important;
+	max-width: 80px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	transform: translateX(-50%) !important;
+	text-align: center !important;
+	white-space: normal !important;
+	overflow-wrap: break-word !important;
+	pointer-events: none !important;
+}
+
+.a8m-skin .notebookbar-scroll-wrapper .unotoolbutton.a8m-labeled.has-label > *:not(.arrowbackground) {
+	display: flex !important;
+	width: auto !important;
+}
+
+/* Flatten the engine's two-row source groups on named tabs. ONLYOFFICE puts
+   named commands on one horizontal ribbon row; leaving the nested row wrappers
+   active would push the second row under the ruler. */
+.a8m-skin .a8m-labeled-page .ui-overflow-group {
+	flex: 0 0 auto !important;
+	width: max-content !important;
+	min-width: max-content !important;
+	max-width: none !important;
+	align-items: stretch !important;
+	margin-top: 0 !important;
+	margin-bottom: 0 !important;
+}
+
+/* The engine reserves 14px under label-less groups (aligning them with groups
+   that still carry a caption). We hide the captions, so that margin turns into
+   an invisible second grid row and pushes those groups below the ribbon. */
+.a8m-skin .a8m-labeled-page .notebookbar.ui-overflow-group,
+.a8m-skin .a8m-labeled-page .ui-overflow-group:not(.ui-overflow-group-container-with-label) {
+	margin-bottom: 0 !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-overflow-manager > .notebookbar,
+.a8m-skin .a8m-labeled-page .ui-overflow-manager > .notebookbar:not(.ui-separator):not(.ui-overflow-group) {
+	height: 84px !important;
+	min-height: 84px !important;
+	margin-top: 0 !important;
+	margin-bottom: 0 !important;
+	align-content: center !important;
+	grid-template-rows: 84px !important;
+	grid-auto-rows: 84px !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-overflow-group-inner,
+.a8m-skin .a8m-labeled-page .ui-overflow-group-content {
+	width: max-content !important;
+	min-width: max-content !important;
+	max-width: none !important;
+	justify-content: flex-start !important;
+	align-items: center !important;
+}
+
+/* Label-less groups contain an empty caption grid as their first child. It is
+   normally a zero-width spacer, but in block flow it is 84px tall and pushes
+   the group's only command onto a hidden second row. */
+.a8m-skin .a8m-labeled-page .ui-overflow-group-content:empty {
+	display: none !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-overflow-manager {
+	flex-wrap: nowrap !important;
+	width: max-content !important;
+	min-width: max-content !important;
+	padding-inline-start: 8px !important;
+	justify-content: flex-start !important;
+	overflow: visible !important;
+	row-gap: 0 !important;
+}
+
+/* The engine packs some command pairs into a two-row vertical container to
+   save horizontal space. With short named buttons we have room to lay the
+   whole ribbon out on one line, as ONLYOFFICE does. */
+.a8m-skin .a8m-labeled-page .ui-overflow-manager > .notebookbar.vertical {
+	display: flex !important;
+	flex-direction: row !important;
+	width: max-content !important;
+	min-width: max-content !important;
+	height: 84px !important;
+	margin: 0 !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-overflow-manager > .notebookbar.vertical > .notebookbar.horizontal {
+	display: contents !important;
+}
+
+/* The engine marks collapsed overflow copies with an inline display:none,
+   which the editor CSP blocks. Hide the container explicitly so the duplicates
+   do not spill into a second, unlabeled ribbon row. */
+.a8m-skin .hidden-overflow-container {
+	display: none !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-content.level-0,
+.a8m-skin .a8m-labeled-page .ui-tabpage {
+	width: max-content !important;
+	min-width: max-content !important;
+}
+
+.a8m-skin .a8m-labeled-page .ui-overflow-group-content .notebookbar.horizontal,
+.a8m-skin .a8m-labeled-page .ui-overflow-group-content .notebookbar.vertical,
+.a8m-skin .a8m-labeled-page .ui-overflow-group-content .notebookbar.toolbox {
+	display: contents !important;
 }
 
 .a8m-skin .notebookbar-scroll-wrapper .arrowbackground {
@@ -429,10 +629,12 @@ a[href*='collabora.com'] {
 
 .a8m-style-strip {
 	display: flex !important;
-	flex: 0 0 auto !important;
+	flex: 1 1 auto !important;
 	align-items: stretch !important;
-	height: 44px !important;
+	height: 72px !important;
+	min-width: 0 !important;
 	margin: 0 6px !important;
+	anchor-name: --a8m-style-strip !important;
 	border: 1px solid var(--a8m-line-strong) !important;
 	border-radius: 3px !important;
 	background: var(--a8m-panel) !important;
@@ -441,7 +643,8 @@ a[href*='collabora.com'] {
 }
 
 .a8m-style-tile {
-	height: 42px !important;
+	flex: 1 1 auto !important;
+	height: 70px !important;
 	min-width: 64px !important;
 	padding: 0 10px !important;
 	border: 0 !important;
@@ -495,6 +698,219 @@ a[href*='collabora.com'] {
 .a8m-style-tile[data-title-style='1'] {
 	font-size: 15px !important;
 	font-weight: 650 !important;
+}
+
+.a8m-style-more {
+	width: 30px !important;
+	min-width: 30px !important;
+	height: 70px !important;
+	padding: 0 !important;
+	border: 0 !important;
+	border-inline-start: 1px solid var(--a8m-line) !important;
+	background: transparent !important;
+	color: var(--a8m-muted) !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	cursor: pointer !important;
+}
+
+.a8m-style-more:hover {
+	background: var(--a8m-hover) !important;
+	color: var(--a8m-text) !important;
+}
+
+.a8m-style-more svg {
+	width: 11px !important;
+	height: 11px !important;
+	display: block !important;
+}
+
+.a8m-style-menu {
+	position: fixed !important;
+	top: 120px !important;
+	right: 46px !important;
+	z-index: 1600 !important;
+	width: min(1120px, calc(100vw - 120px)) !important;
+	display: grid !important;
+	grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+	grid-auto-rows: minmax(54px, auto) !important;
+	gap: 1px !important;
+	max-height: 72vh !important;
+	overflow-y: auto !important;
+	overflow-x: hidden !important;
+	padding: 0 !important;
+	border: 1px solid var(--a8m-line-strong) !important;
+	border-radius: 6px !important;
+	background: var(--a8m-line) !important;
+	box-shadow: 0 18px 44px rgba(7, 16, 30, .28) !important;
+}
+
+@supports (position-anchor: --a8m-style-strip) {
+	.a8m-style-menu {
+		position-anchor: --a8m-style-strip !important;
+		top: anchor(bottom) !important;
+		left: anchor(left) !important;
+		right: auto !important;
+		width: anchor-size(width) !important;
+		margin-top: 4px !important;
+	}
+}
+
+.a8m-style-menu[hidden] {
+	display: none !important;
+}
+
+.a8m-style-menu-item {
+	display: flex !important;
+	width: auto !important;
+	min-height: 54px !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	padding: 6px 10px !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: var(--a8m-panel) !important;
+	color: var(--a8m-text) !important;
+	font: 500 13px/1.15 var(--a8m-ui-font) !important;
+	text-align: start !important;
+	white-space: normal !important;
+	overflow-wrap: break-word !important;
+	cursor: pointer !important;
+}
+
+.a8m-style-menu-item:hover {
+	background: var(--a8m-hover) !important;
+}
+
+.a8m-style-menu-item.is-active {
+	background: var(--a8m-accent-soft) !important;
+	color: var(--a8m-accent) !important;
+	box-shadow: inset 0 0 0 1px var(--a8m-accent) !important;
+}
+
+.a8m-style-menu-item[data-level='1'] {
+	color: var(--a8m-style-blue) !important;
+	font-size: 20px !important;
+	font-weight: 650 !important;
+}
+
+.a8m-style-menu-item[data-level='2'] {
+	color: var(--a8m-style-blue) !important;
+	font-size: 18px !important;
+	font-weight: 600 !important;
+}
+
+.a8m-style-menu-item[data-level='3'] {
+	color: var(--a8m-style-blue) !important;
+	font-size: 17px !important;
+	font-weight: 600 !important;
+}
+
+.a8m-style-menu-item[data-level='4'] {
+	color: var(--a8m-style-blue) !important;
+	font-size: 16px !important;
+	font-weight: 600 !important;
+}
+
+.a8m-style-menu-item.is-title {
+	font-size: 24px !important;
+	font-weight: 700 !important;
+}
+
+.a8m-style-menu-item.is-subtitle {
+	font-size: 16px !important;
+	font-weight: 600 !important;
+}
+
+.a8m-style-menu-item.is-strong {
+	font-weight: 700 !important;
+}
+
+.a8m-style-menu-item.is-emphasis,
+.a8m-style-menu-item.is-intense-emphasis {
+	font-style: italic !important;
+}
+
+.a8m-style-menu-item.is-intense-emphasis {
+	color: var(--a8m-accent) !important;
+}
+
+.a8m-style-menu-item.is-quote {
+	font-style: italic !important;
+	font-size: 15px !important;
+	color: var(--a8m-muted) !important;
+}
+
+.a8m-style-menu-item.is-reference {
+	font-style: italic !important;
+	font-size: 12px !important;
+}
+
+.a8m-style-menu-item.is-book {
+	font-style: italic !important;
+	font-size: 16px !important;
+	font-weight: 600 !important;
+}
+
+.a8m-style-menu-item.is-monospace {
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important;
+	font-size: 12px !important;
+}
+
+.a8m-style-menu-new {
+	grid-column: 1 / -1 !important;
+	display: flex !important;
+	min-height: 44px !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	gap: 8px !important;
+	padding: 6px 12px !important;
+	border: 0 !important;
+	background: var(--a8m-panel) !important;
+	color: var(--a8m-accent) !important;
+	font: 600 12px/1.2 var(--a8m-ui-font) !important;
+	text-align: start !important;
+	cursor: pointer !important;
+}
+
+.a8m-style-menu-new:hover {
+	background: var(--a8m-hover) !important;
+}
+
+.a8m-style-menu-plus {
+	font-size: 17px !important;
+	line-height: 1 !important;
+	font-weight: 500 !important;
+}
+
+/* Dark surfaces get a stronger menu edge. */
+html[data-theme='dark'] .a8m-style-menu {
+	box-shadow: 0 18px 44px rgba(0, 0, 0, .5) !important;
+}
+
+@media (max-width: 1560px) {
+	.a8m-style-menu {
+		grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+	}
+}
+
+@media (max-width: 1200px) {
+	.a8m-style-menu {
+		grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+	}
+}
+
+@media (max-width: 900px) {
+	.a8m-style-menu {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+	}
+}
+
+@media (max-width: 700px) {
+	.a8m-style-menu {
+		grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	}
 }
 
 /* -------------------------------------------------------------------------

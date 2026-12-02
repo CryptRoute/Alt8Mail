@@ -97,27 +97,64 @@ async function renderMigration() {
   const token = state.renderToken;
   loading("Migration");
   try {
+    const status = migrationState.tab === "reports" ? "all" : migrationState.status;
     const [batchData, endpointData] = await Promise.all([
-      api(`migration/batches?status=${encodeURIComponent(migrationState.status)}&limit=100`),
+      api(`migration/batches?status=${encodeURIComponent(status)}&limit=100`),
       api("migration/endpoints")
     ]);
     if (token !== state.renderToken) return;
     migrationState.batches = Array.isArray(batchData.batches) ? batchData.batches : [];
     migrationState.endpoints = Array.isArray(endpointData.endpoints) ? endpointData.endpoints : [];
+    const reportBatches = migrationState.batches.filter((batch) => ["completed", "failed", "cancelled"].includes(batch.status));
+    const draft = migrationWizardLoadDraft();
+    const draftBanner = draft ? `<div class="migration-draft-banner"><span class="migration-draft-icon">${icon("refresh")}</span><div><b>${esc(draft.wizard.name || "Migration draft")}</b><small>${esc(migrationWizardSteps()[Number(draft.wizard.step) || 0] || "Draft")} · saved ${esc(migrationFormatTime(draft.savedAt))} · passwords are not saved</small></div><span class="spacer"></span><button class="btn small primary" type="button" data-migration-draft-resume>Resume draft</button><button class="btn small ghost" type="button" data-migration-draft-discard>Discard</button></div>` : "";
+    const tabTitle = migrationState.tab === "endpoints" ? "Endpoints" : migrationState.tab === "reports" ? "Migration reports" : "Migration";
     $("#viewRoot").innerHTML = `
-      <div class="view-head"><div><h1>Migration</h1><p>Move mailboxes from IMAP, POP3, Gmail and Microsoft 365 into ${esc(state.activeTenant.name)}. Batches are resumable and credentials stay sealed.</p></div>${can("users.create") ? `<div class="view-actions"><button class="btn primary" data-migration-new>${icon("plus")}New migration</button></div>` : ""}</div>
+      <div class="view-head"><div><h1>${esc(tabTitle)}</h1><p>${migrationState.batches.length} batch${migrationState.batches.length === 1 ? "" : "es"} <span class="sep">·</span> ${migrationState.endpoints.length} endpoint${migrationState.endpoints.length === 1 ? "" : "s"} <span class="sep">·</span> ${esc(state.activeTenant.name)}</p></div>${can("users.create") ? `<div class="view-actions"><button class="btn primary" data-migration-new>${icon("plus")}New migration</button></div>` : ""}</div>
+      <div class="page-purpose">${icon("info", "icon-sm")}<span>Move mailboxes from IMAP, POP3, Gmail and Microsoft 365 into ${esc(state.activeTenant.name)}. Batches are resumable and credentials stay sealed.</span></div>
       <div class="migration-tabs">
         <button class="migration-tab ${migrationState.tab === "batches" ? "active" : ""}" data-migration-tab="batches">Batches <span>${migrationState.batches.length}</span></button>
         <button class="migration-tab ${migrationState.tab === "endpoints" ? "active" : ""}" data-migration-tab="endpoints">Endpoints <span>${migrationState.endpoints.length}</span></button>
+        <button class="migration-tab ${migrationState.tab === "reports" ? "active" : ""}" data-migration-tab="reports">Reports <span>${reportBatches.length}</span></button>
       </div>
-      ${migrationState.tab === "endpoints" ? migrationEndpointPanel() : migrationBatchPanel()}`;
+      ${draftBanner}
+      ${migrationState.tab === "endpoints" ? migrationEndpointPanel() : migrationState.tab === "reports" ? migrationReportPanel(reportBatches) : migrationBatchPanel()}`;
     $$("[data-migration-tab]").forEach((button) => button.addEventListener("click", () => {
       migrationState.tab = button.dataset.migrationTab;
       renderMigration();
     }));
     $("[data-migration-new]")?.addEventListener("click", () => openMigrationWizard());
+    $("[data-migration-draft-resume]")?.addEventListener("click", () => openMigrationWizard(draft.wizard));
+    $("[data-migration-draft-discard]")?.addEventListener("click", () => { migrationWizardClearDraft(); renderMigration(); });
+    $$("[data-migration-report-row]").forEach((button) => button.addEventListener("click", () => openMigrationReport(button.dataset.migrationReportRow)));
     bindMigrationPanels();
   } catch (error) { if (token === state.renderToken) viewError(error); }
+}
+
+function renderMigrationEndpoints() {
+  migrationState.tab = "endpoints";
+  renderMigration();
+}
+
+function renderMigrationReports() {
+  migrationState.tab = "reports";
+  renderMigration();
+}
+
+function migrationReportPanel(batches) {
+  return `<div class="group-toolbar"><span class="group-count">${batches.length} completed or closed batch${batches.length === 1 ? "" : "es"}</span></div>
+  <div class="card card-pad"><div class="table-wrap"><div class="table-scroll"><table class="table">
+    <thead><tr><th>Batch</th><th>Type</th><th>Status</th><th>Mailboxes</th><th>Messages</th><th>Started</th><th></th></tr></thead>
+    <tbody>${batches.length ? batches.map((batch) => `<tr>
+      <td><div class="group-table-name"><span class="entity-icon">${icon("list")}</span><div><b>${esc(batch.name || batch.host)}</b><small>${esc(batch.endpointName || "Inline source")}</small></div></div></td>
+      <td>${esc(migrationTypeLabel(batch.migrationType))}</td>
+      <td>${migrationStatusBadge(batch.status)}</td>
+      <td>${Number(batch.completed || 0)} / ${Number(batch.total || 0)}</td>
+      <td>${Number(batch.importedMessages || 0)}</td>
+      <td>${esc(migrationFormatTime(batch.startedAt || batch.createdAt))}</td>
+      <td class="migration-row-actions"><button class="btn small secondary" type="button" data-migration-report-row="${esc(batch.id)}">${icon("list")}Open report</button></td>
+    </tr>`).join("") : `<tr><td colspan="7"><div class="empty">${icon("list")}<h3>No migration reports yet</h3><p>Reports appear after a migration batch completes, fails or is cancelled.</p></div></td></tr>`}</tbody>
+  </table></div></div></div>`;
 }
 
 function migrationBatchPanel() {
@@ -127,7 +164,7 @@ function migrationBatchPanel() {
     </select>
     <span class="spacer"></span><span class="group-count">${migrationState.batches.length} batch${migrationState.batches.length === 1 ? "" : "es"}</span>
   </div>
-  <div class="card card-pad"><div class="table-wrap"><div class="table-scroll"><table class="data">
+  <div class="card card-pad"><div class="table-wrap"><div class="table-scroll"><table class="table">
     <thead><tr><th>Batch</th><th>Type</th><th>Endpoint</th><th>Status</th><th>Progress</th><th>Mailboxes</th><th>Messages</th><th>Started / scheduled</th><th>Duration</th></tr></thead>
     <tbody>${migrationState.batches.length ? migrationState.batches.map(migrationBatchRow).join("") : `<tr><td colspan="9"><div class="empty">${icon("refresh")}<h3>No migration batches</h3><p>Start a migration to copy mailboxes from another provider.</p>${can("users.create") ? `<button class="btn primary" type="button" data-migration-new-empty>${icon("plus")}New migration</button>` : ""}</div></td></tr>`}</tbody>
   </table></div></div></div>`;
@@ -159,7 +196,7 @@ function migrationDuration(seconds) {
 
 function migrationEndpointPanel() {
   return `<div class="group-toolbar"><span class="spacer"></span>${can("users.create") ? `<button class="btn primary" type="button" data-endpoint-new>${icon("plus")}New endpoint</button>` : ""}</div>
-  <div class="card card-pad"><div class="table-wrap"><div class="table-scroll"><table class="data">
+  <div class="card card-pad"><div class="table-wrap"><div class="table-scroll"><table class="table">
     <thead><tr><th>Endpoint</th><th>Type</th><th>Server</th><th>Concurrency</th><th>Validation</th><th>Last test</th><th></th></tr></thead>
     <tbody>${migrationState.endpoints.length ? migrationState.endpoints.map(migrationEndpointRow).join("") : `<tr><td colspan="7"><div class="empty">${icon("globe")}<h3>No endpoints yet</h3><p>Save a source server once and reuse it for future batches.</p>${can("users.create") ? `<button class="btn primary" type="button" data-endpoint-new-empty>${icon("plus")}New endpoint</button>` : ""}</div></td></tr>`}</tbody>
   </table></div></div></div>`;
@@ -239,7 +276,7 @@ async function openMigrationDetail(id) {
           <div class="detail-row"><span>Report recipients</span><b>${esc((batch.reportRecipients || []).join(", ") || "—")}</b></div>
           <div class="detail-row"><span>Last error</span><b>${esc(batch.lastError || "—")}</b></div>
         </div>
-        <div class="mini-section"><h3>Mailboxes</h3><div class="table-wrap"><div class="table-scroll"><table class="data"><thead><tr><th>Source</th><th>Destination</th><th>Status</th><th>Messages</th><th>Error</th></tr></thead><tbody>${items.map((item) => `<tr><td>${esc(item.sourceEmail)}</td><td>${esc(item.targetEmail || "—")} <small class="cell-sub">· ${item.targetMode === "existing" ? "Existing mailbox" : item.targetMode === "new" ? "New mailbox" : esc(item.targetMode || "")}</small></td><td>${migrationStatusBadge(item.status)}</td><td>${Number(item.importedMessages || 0)} / ${Number(item.totalMessages || 0)}</td><td>${esc(item.error || item.authError || "—")}</td></tr>`).join("") || `<tr><td colspan="5"><div class="empty-mini">No mailboxes in this batch.</div></td></tr>`}</tbody></table></div></div></div>
+        <div class="mini-section"><h3>Mailboxes</h3><div class="table-wrap"><div class="table-scroll"><table class="table"><thead><tr><th>Source</th><th>Destination</th><th>Status</th><th>Messages</th><th>Error</th></tr></thead><tbody>${items.map((item) => `<tr><td>${esc(item.sourceEmail)}</td><td>${esc(item.targetEmail || "—")} <small class="cell-sub">· ${item.targetMode === "existing" ? "Existing mailbox" : item.targetMode === "new" ? "New mailbox" : esc(item.targetMode || "")}</small></td><td>${migrationStatusBadge(item.status)}</td><td>${Number(item.importedMessages || 0)} / ${Number(item.totalMessages || 0)}</td><td>${esc(item.error || item.authError || "—")}</td></tr>`).join("") || `<tr><td colspan="5"><div class="empty-mini">No mailboxes in this batch.</div></td></tr>`}</tbody></table></div></div></div>
         <div class="mini-section"><h3>Activity</h3><div class="migration-events">${events.slice(-80).map((event) => `<div class="migration-event ${event.level === "error" ? "error" : event.level === "warn" ? "warn" : ""}"><span>${esc(migrationFormatTime(event.createdAt))}</span><b>${esc(event.stage || "event")}</b><p>${esc(event.message)}${event.detail ? ` · ${esc(event.detail)}` : ""}</p></div>`).join("") || `<div class="empty-mini">No activity yet.</div>`}</div></div>`,
       footer: `<button class="btn ghost" type="button" data-migration-refresh>${icon("refresh")}Refresh</button><span class="spacer"></span>${actions.join("")}<button class="btn secondary" data-modal-close>Close</button>`
     });
@@ -278,12 +315,12 @@ async function openMigrationReport(id) {
   } catch (error) { showError(error); }
 }
 
-function openMigrationEndpointModal(endpoint = null, onSaved = null) {
+function openMigrationEndpointModal(endpoint = null, onSaved = null, options = {}) {
   const editing = endpoint || {};
   openModal({
     title: endpoint ? "Edit migration endpoint" : "New migration endpoint",
     subtitle: "Store the source server once; credentials are sealed and never shown again.",
-    wide: true,
+    iconName: "plug", wide: true, stack: options.stack === true,
     body: `<form id="migrationEndpointForm">
       <div class="field-row"><label class="field"><span>Name</span><input class="input" data-endpoint-field="name" value="${esc(editing.name || "")}" placeholder="Old mail server" required maxlength="100"></label><label class="field"><span>Type</span><select class="input" data-endpoint-field="type">${Object.entries(migrationTypeLabels).map(([value, label]) => `<option value="${value}" ${editing.type === value || (!editing.type && value === "imap") ? "selected" : ""}>${label}</option>`).join("")}</select></label></div>
       <div class="field-row"><label class="field"><span>Server</span><input class="input" data-endpoint-field="host" value="${esc(editing.host || "")}" placeholder="mail.old-provider.com"></label><label class="field"><span>Port</span><input class="input" data-endpoint-field="port" type="number" min="1" max="65535" value="${Number(editing.port || 993)}"></label><label class="field"><span>Security</span><select class="input" data-endpoint-field="security">${[["ssl", "SSL / TLS"], ["starttls", "STARTTLS"], ["none", "Unencrypted"]].map(([value, label]) => `<option value="${value}" ${(editing.security || "ssl") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label></div>

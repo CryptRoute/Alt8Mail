@@ -34,6 +34,33 @@ start and callback endpoints redirect to the login page with a generic error.
 The disabled callback performs no audit write and does not touch the callback
 limiter, so an unconfigured or unlicensed deployment has no new failure path.
 
+## Admin console OIDC
+
+The customer admin console has its own OIDC callback and must be registered as
+an additional authorized redirect URI:
+
+```
+https://<admin-host-or-mail-host/admin>/api/session/sso/oidc/callback
+```
+
+The exact URL is shown on the admin Identity & SSO page and by
+`GET /api/session/sso`. Admin sign-in reuses the deployment OIDC client, issuer
+and allowed email domains, but it does not depend on the webmail redirect URL
+being set. It still requires the `sso` entitlement. If `ALT8MAIL_ADMIN_URL` is
+unset, the callback derives from `ALT8MAIL_PUBLIC_URL + "/admin"`.
+
+Admin OIDC checks that the asserted email exactly matches the email the flow was
+started for, verifies `email_verified` (or a configured allowed domain when the
+provider omits the claim), and requires MFA evidence from `amr`/`acr` when the
+tenant policy requires MFA. If the provider omits the `email` claim, a valid
+email-shaped `preferred_username` is accepted only when it exactly matches the
+requested address and passes the allowed-domain check. It never auto-provisions an administrator: the user
+must already have a home-tenant admin entitlement or an explicit
+cross-organization grant. State is single-use, stored hashed server-side with a
+ten-minute TTL, and bound to an HttpOnly browser cookie to prevent login CSRF.
+Admin and webmail callbacks are separate and assertions are not interchangeable.
+Every success and denial is audited.
+
 ## Identity provider registration
 
 Register the Alt8Mail callback URL as an authorized redirect URI:

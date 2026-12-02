@@ -96,7 +96,7 @@
     if (!source) return value;
     depth = depth || 0;
     if (Object.prototype.hasOwnProperty.call(catalog, source)) return interpolate(catalog[source], vars);
-    if (depth > 2) return value;
+    if (depth > 2) return interpolate(value, vars);
     for (var index = 0; index < patterns.length; index += 1) {
       var pattern = patterns[index];
       var match = source.match(pattern.regex);
@@ -118,7 +118,7 @@
       }
       return interpolate(template, Object.assign({}, values, vars || {}));
     }
-    return value;
+    return interpolate(value, vars);
   }
 
   function t(value, vars) { return translateValue(value, vars); }
@@ -137,16 +137,16 @@
     var leading = raw.match(/^\s*/)[0];
     var trailing = raw.match(/\s*$/)[0];
     var core = raw.trim();
-    var translated = translateValue(core);
-    if (translated !== core) node.nodeValue = leading + translated + trailing;
+    var translated = String(translateValue(core) || "").trim();
+    if (translated && translated !== core) node.nodeValue = leading + translated + trailing;
   }
 
   function translateAttributes(element) {
     ATTRIBUTES.forEach(function (name) {
       var value = element.getAttribute(name);
       if (!value || !/[A-Za-z]/.test(value)) return;
-      var translated = translateValue(value);
-      if (translated !== value) element.setAttribute(name, translated);
+      var translated = String(translateValue(value) || "").trim();
+      if (translated && translated !== value) element.setAttribute(name, translated);
     });
   }
 
@@ -189,7 +189,7 @@
         var map = Object.create(null);
         if (raw && typeof raw === "object" && !Array.isArray(raw)) {
           Object.keys(raw).forEach(function (key) {
-            if (typeof raw[key] === "string") map[normalizePhrase(key)] = raw[key];
+            if (typeof raw[key] === "string") map[normalizePhrase(key)] = raw[key].trim();
           });
         }
         catalog = map;
@@ -247,7 +247,7 @@
 
   function populateLanguageSelect(select) {
     if (!select) return;
-    var parts = ['<option value="">' + escapeHtml(t("System default") + " (" + ((entryFor(defaultCode) || {}).label || defaultCode) + ")") + "</option>"];
+    var parts = ['<option value="">' + escapeHtml(t("System default")) + "</option>"];
     entries.forEach(function (entry) {
       parts.push('<option value="' + escapeHtml(entry.code) + '">' + escapeHtml(entry.label || entry.code) + "</option>");
     });

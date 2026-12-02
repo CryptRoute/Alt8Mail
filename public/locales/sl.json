@@ -5518,5 +5518,13 @@
   "ui.settings.server-key-export-passphrase-help": "Uporabite vsaj 8 znakov. To geslovno frazo boste potrebovali pri uvozu prenesenega paketa v brskalnik.",
   "ui.settings.server-key-export-confirm": "Izvozi zasebni ključ",
   "ui.settings.server-key-export-downloaded": "Zasebni ključ je izvožen",
-  "ui.settings.server-key-exported": "Izvoženo {date}"
+  "ui.settings.server-key-exported": "Izvoženo {date}",
+  "mail.recall.title": "Povzemi sporočilo",
+  "mail.recall.body": "Ali želite to sporočilo priklicati pri notranjih prejemnikih? Pri zunanjih prejemnikih ga ni mogoče priklicati.",
+  "mail.recall.confirm": "Poklicati nazaj",
+  "mail.recall.requested": "Zahtevano umik",
+  "mail.recall.partial": "Delno izvedeno prikliči",
+  "mail.recall.external": "Umik je na voljo samo za sporočila, poslana znotraj vaše organizacije.",
+  "mail.recall.toast": "{count} poštni predal je bil priklican",
+  "mail.recall.toastPlural": "{count} poštni predali so bili odpoklicani"
 }

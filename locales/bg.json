@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "Парола за експорт на PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Използвайте поне 8 знака. Ще ви трябва тази парола при импортиране на изтечения пакет във вашия браузър.",
   "ui.settings.server-key-export-confirm": "Експортиране на личен ключ",
-  "ui.settings.server-key-export-downloaded": "Личният ключ е експортиран"
+  "ui.settings.server-key-export-downloaded": "Личният ключ е експортиран",
+  "mail.recall.title": "Възстановяване на съобщение",
+  "mail.recall.body": "Възстановяване на това съобщение от вътрешни получатели? Външните получатели не могат да бъдат възстановени.",
+  "mail.recall.confirm": "Възстановяване",
+  "mail.recall.requested": "Искане за обратно извикване",
+  "mail.recall.partial": "Възстановяване частично завършено",
+  "mail.recall.external": "Възстановяването е налично само за съобщения, изпратени в рамките на вашата организация.",
+  "mail.recall.toast": "Пощенската кутия {count} е върната",
+  "mail.recall.toastPlural": "{count} пощенски кутии върнати"
 }

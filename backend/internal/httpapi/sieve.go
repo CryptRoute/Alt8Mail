@@ -228,9 +228,14 @@ func renderSieveWithFolders(sieve map[string]any, email string, folderNames map[
 		}
 	}
 	forwarding, _ := sieve["forwarding"].(map[string]any)
-	if stateBool(forwarding, "enabled") && forwarding["permanent"] == false {
-		requires["date"] = true
-		requires["relational"] = true
+	if stateBool(forwarding, "enabled") {
+		// The synthetic Auto-Submitted header lets the delivery milter apply
+		// the recipient domain's automatic-forwarding policy.
+		requires["editheader"] = true
+		if forwarding["permanent"] == false {
+			requires["date"] = true
+			requires["relational"] = true
+		}
 	}
 	requiresList := []string{}
 	for name := range requires {

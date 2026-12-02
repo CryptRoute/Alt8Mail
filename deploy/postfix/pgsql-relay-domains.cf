@@ -1,0 +1,5 @@
+user = a8m_mail
+password = __DB_PASSWORD__
+hosts = 127.0.0.1
+dbname = a8m
+query = SELECT d.domain FROM public.mail_domains d JOIN public.tenants t ON t.id = d.tenant_id WHERE t.status = 'active' AND d.status IN ('verified','manual') AND d.domain_type = 'internal_relay' AND (lower(d.domain::text) = lower('%s') OR (d.accept_subdomains AND lower('%s') LIKE '%%.' || lower(d.domain::text)))

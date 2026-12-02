@@ -43,13 +43,15 @@ const state = {
   crmQuery: { email: "", provider: "" },
   csrf: "",
   selectedUsers: new Set(),
-  userFilter: { q: "", status: "", role: "", page: 1, limit: 25, admin: false, deleted: false },
+  userFilter: { q: "", status: "", role: "", mfa: "", page: 1, limit: 25, admin: false, deleted: false, view: "all" },
   users: { items: [], total: 0 },
   domains: [],
+  domainId: null,
   drawerUser: null,
   auditSource: "admin",
   commandOpen: false,
   scimURL: "",
+  ssoConfig: null,
   theme: localStorage.getItem("a8m_admin_theme") || "light"
 };
 
@@ -183,10 +185,13 @@ function updateChrome() {
   $("#navDomainState").textContent = pending > 0 ? String(pending) : "";
   $$("[data-permission]").forEach((element) => { element.hidden = !can(element.dataset.permission); });
   const showPaidDiscovery = state.enterprise || state.enterprisePrompts;
+  const seatReady = !(state.license?.seatsEnabled === true && state.license?.seatActive === false);
   $$(".nav-link[data-view]").forEach((element) => {
     const paid = paidViews.has(element.dataset.view);
     const permitted = !element.dataset.permission || can(element.dataset.permission);
-    if (!permitted || (paid && !showPaidDiscovery)) {
+    const enterpriseOnly = element.dataset.enterpriseOnly;
+    const entitled = !enterpriseOnly || (state.enterprise && enterpriseEntitled(enterpriseOnly));
+    if (!permitted || !entitled || (paid && !showPaidDiscovery) || (!seatReady && (paid || enterpriseOnly))) {
       element.hidden = true;
       return;
     }
@@ -207,8 +212,7 @@ function updateChrome() {
       lock.remove();
     }
   });
-  $("#enterpriseNav").hidden = !showPaidDiscovery;
-  $("#systemNav").hidden = !can("system.tenants.manage");
+  $("#systemNav").hidden = !can("system.tenants.manage") || !state.license?.multiTenant;
   const activeTenant = state.activeTenant?.status;
   $("#tenantPicker").title = activeTenant === "suspended" ? "This organization is suspended" : "Switch organization";
 }
@@ -224,7 +228,74 @@ function showLogin() {
   $("#loginStep").hidden = false;
   $("#mfaStep").hidden = true;
   populateAdminLanguageSelects();
+  void loadAdminSSO().then(renderAdminSSO);
   setTimeout(() => $("#adminEmail")?.focus(), 80);
+}
+
+function showLoginError(message) {
+  const node = $("#loginError");
+  if (!node || !message) return;
+  node.textContent = message;
+  node.hidden = false;
+}
+
+async function loadAdminSSO() {
+  if (state.ssoConfig) return state.ssoConfig;
+  try {
+    state.ssoConfig = await api("session/sso");
+  } catch {
+    state.ssoConfig = { enabled: false, protocols: [] };
+  }
+  return state.ssoConfig;
+}
+
+function renderAdminSSO() {
+  const block = $("#ssoBlock");
+  const root = $("#ssoButtons");
+  const note = $("#ssoNote");
+  if (!block || !root) return;
+  const config = state.ssoConfig;
+  const protocols = Array.isArray(config?.protocols) ? config.protocols : [];
+  if (!config?.enabled || !protocols.length) {
+    block.hidden = true;
+    root.innerHTML = "";
+    return;
+  }
+  const multiple = protocols.length > 1;
+  root.innerHTML = protocols.map((protocol) => {
+    const label = protocol.displayName || (protocol.id === "saml" ? "SAML single sign-on" : "Single sign-on");
+    const suffix = multiple ? ` <span class="muted">${esc(String(protocol.id || "").toUpperCase())}</span>` : "";
+    return `<button class="btn secondary wide" type="button" data-sso-protocol="${esc(protocol.id)}">${icon("shield")}<span>${esc(label)}</span>${suffix}</button>`;
+  }).join("");
+  root.querySelectorAll("[data-sso-protocol]").forEach((button) => {
+    button.addEventListener("click", () => startAdminSSO(button.dataset.ssoProtocol, button));
+  });
+  if (note) {
+    const domains = [...new Set(protocols.flatMap((protocol) => Array.isArray(protocol.emailDomains) ? protocol.emailDomains : []))];
+    note.innerHTML = "You will be redirected to your organization&rsquo;s identity provider. Your administrator account must already exist." +
+      (domains.length ? ` <b>Allowed domains:</b> ${esc(domains.join(", "))}.` : "");
+    note.hidden = false;
+  }
+  block.hidden = false;
+}
+
+async function startAdminSSO(protocol, button) {
+  const email = $("#adminEmail")?.value.trim() || "";
+  if (!email) {
+    showLoginError("Enter your work email to continue with single sign-on");
+    $("#adminEmail")?.focus();
+    return;
+  }
+  $("#loginError").hidden = true;
+  setBusy(button, true, "Redirecting…");
+  try {
+    const data = await api("session/sso/start", { method: "POST", body: { email, protocol } });
+    if (!data?.url) throw new ApiError("The identity provider could not be reached", 502, "SSO_URL");
+    window.location.assign(data.url);
+  } catch (error) {
+    showLoginError(error.message);
+    setBusy(button, false);
+  }
 }
 
 function showMfa(data) {
@@ -245,6 +316,7 @@ async function finishLogin() {
   $("#loginView").hidden = true;
   $("#adminApp").hidden = false;
   route();
+  setTimeout(() => window.A8M_ADD_USER?.restore?.(), 80);
 }
 
 async function loadBootstrap() {
@@ -356,9 +428,16 @@ async function logout() {
 /* ------------------------------------------------------------
    Navigation / route
 ------------------------------------------------------------ */
-const views = new Set(["overview", "users", "user-detail", "import-users", "import-mailboxes", "groups", "resources", "team-inboxes", "org-units", "domains", "migration", "trace", "reports", "rules", "connectors", "roles", "provisioning", "policies", "addons", "storage", "ai", "quarantine", "audit", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup", "tenants", "settings"]);
-const paidViews = new Set(["team-inboxes", "provisioning", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup"]);
-const enterpriseViewTitles = { "team-inboxes": "Team inboxes", provisioning: "Provisioning", ai: "AI assistant", compliance: "Compliance", integrations: "Integrations", "enterprise-features": "Enterprise features", analytics: "Usage analytics", crm: "CRM sync", workspace: "Workspace features", mcp: "MCP governance", identity: "Identity & SSO", "support-ops": "Support operations", backup: "Backup & restore" };
+const views = new Set(["overview", "users", "user-detail", "import-users", "import-mailboxes", "groups", "resources", "team-inboxes", "org-units", "domains", "domain-detail", "remote-domains", "mail-flow", "migration", "migration-endpoints", "migration-reports", "trace", "reports", "rules", "connectors", "roles", "provisioning", "policies", "addons", "storage", "ai", "ai-governance", "quarantine", "audit", "compliance", "integrations", "enterprise-features", "analytics", "crm", "workspace", "mcp", "identity", "support-ops", "backup", "tenants", "settings"]);
+const paidViews = new Set(["team-inboxes", "provisioning", "compliance", "integrations", "enterprise-features", "crm", "workspace", "mcp", "identity", "support-ops", "migration-reports", "ai-governance"]);
+const featureViews = {
+  "remote-domains": "remote_domains",
+  "mail-flow": "mail_flow",
+  connectors: "connectors",
+  rules: "transport_rules",
+  "ai-governance": "ai_governance"
+};
+const enterpriseViewTitles = { "team-inboxes": "Team inboxes", provisioning: "Provisioning", ai: "AI assistant", "ai-governance": "AI governance", compliance: "Compliance", integrations: "Integrations", "enterprise-features": "Enterprise features", analytics: "Alt8Mail Lens", crm: "CRM sync", workspace: "Workspace features", mcp: "MCP governance", identity: "Identity & SSO", "support-ops": "Support operations", backup: "Backup & restore", "remote-domains": "Remote domains", "mail-flow": "Mail flow", connectors: "Connectors", rules: "Transport rules", tenants: "Organizations" };
 
 function route() {
   if (!state.admin) return;
@@ -369,22 +448,38 @@ function route() {
   const parts = raw.split("/").filter(Boolean);
   let view = parts[0] || "overview";
   let routeParam = "";
-  if (view === "users" && parts[1] === "import") view = "import-users";
+  if (view === "dashboard") view = "overview";
+  else if (view === "users" && parts[1] === "import") view = "import-users";
   else if (view === "users" && parts[1]) { view = "user-detail"; routeParam = parts[1]; }
+  else if (view === "domains" && parts[1]) { view = "domain-detail"; routeParam = parts[1]; }
   else if (view === "mailboxes" && parts[1] === "import") view = "migration";
   else if (view === "import-mailboxes") view = "migration";
+  else if (view === "migration" && parts[1] === "endpoints") view = "migration-endpoints";
+  else if (view === "migration" && parts[1] === "reports") view = "migration-reports";
   else if (view === "workspace" && parts[1]) state.workspaceTab = parts[1];
   else if (view === "identity" && parts[1]) state.identityTab = parts[1];
   state.routeParam = routeParam;
   state.view = views.has(view) ? view : "overview";
-  const required = { overview: "tenant.read", users: "users.read", "user-detail": "users.read", "import-users": "users.create", "import-mailboxes": "users.create", groups: "groups.read", resources: "resources.read", "team-inboxes": "groups.read", "org-units": "orgunits.read", domains: "domains.read", migration: "users.read", trace: "mailflow.read", reports: "reports.read", rules: "mailflow.read", connectors: "mailflow.read", roles: "roles.read", provisioning: "roles.manage", policies: "policies.read", addons: "policies.read", storage: "policies.read", ai: "policies.read", quarantine: "users.security", audit: "audit.read", compliance: "legal.read", integrations: "siem.read", analytics: "analytics.read", crm: "crm.read", workspace: "groups.read", mcp: "policies.read", identity: "policies.read", "support-ops": "tenant.read", backup: "tenant.read", tenants: "system.tenants.manage", settings: "tenant.read" }[state.view];
+  const required = { overview: "tenant.read", users: "users.read", "user-detail": "users.read", "import-users": "users.create", "import-mailboxes": "users.create", groups: "groups.read", resources: "resources.read", "team-inboxes": "groups.read", "org-units": "orgunits.read", domains: "domains.read", "domain-detail": "domains.read", "remote-domains": "mailflow.read", "mail-flow": "mailflow.read", migration: "users.read", "migration-endpoints": "users.read", "migration-reports": "users.read", trace: "mailflow.read", reports: "reports.read", rules: "mailflow.read", connectors: "mailflow.read", roles: "roles.read", provisioning: "roles.manage", policies: "policies.read", addons: "policies.read", storage: "policies.read", ai: "policies.read", "ai-governance": "policies.read", quarantine: "users.security", audit: "audit.read", compliance: "legal.read", integrations: "siem.read", analytics: "analytics.read", crm: "crm.read", workspace: "groups.read", mcp: "policies.read", identity: "policies.read", "support-ops": "tenant.read", backup: "tenant.read", tenants: "system.tenants.manage", settings: "tenant.read" }[state.view];
   if (required && !can(required)) { state.view = "overview"; location.hash = "#/overview"; return; }
-  if (!state.enterprise && paidViews.has(state.view)) {
-    if (state.enterprisePrompts && state.view !== "enterprise-features") renderEnterprisePreview(state.view);
-    else renderEnterpriseRequired(state.view);
+  const featureView = featureViews[state.view];
+  if (state.license?.seatsEnabled === true && state.license?.seatActive === false && (featureView || paidViews.has(state.view)) && state.view !== "enterprise-features") {
+    renderSeatRequired();
     return;
   }
-  const navView = ["user-detail", "import-users", "import-mailboxes"].includes(state.view) ? "users" : state.view;
+  if (featureView && (!state.enterprise || !enterpriseEntitled(featureView))) {
+    renderEnterprisePreview(state.view, featureView);
+    return;
+  }
+  if (!state.enterprise && paidViews.has(state.view) && state.view !== "enterprise-features") {
+    renderEnterprisePreview(state.view);
+    return;
+  }
+  if (state.view === "tenants" && !state.license?.multiTenant) {
+    renderEnterprisePreview("tenants", "multi_tenant");
+    return;
+  }
+  const navView = ["user-detail", "import-users", "import-mailboxes"].includes(state.view) ? "users" : state.view === "domain-detail" ? "domains" : state.view;
   $$(".nav-link[data-view]").forEach((link) => link.classList.toggle("active", link.dataset.view === navView));
   $("#sidebar").classList.remove("open");
   switch (state.view) {
@@ -393,7 +488,9 @@ function route() {
     case "user-detail": renderUserPage(state.routeParam); break;
     case "import-users": renderImportUsers(); break;
     case "import-mailboxes": renderImportMailboxes(); break;
-    case "migration": renderMigration(); break;
+    case "migration": migrationState.tab = "batches"; renderMigration(); break;
+    case "migration-endpoints": renderMigrationEndpoints(); break;
+    case "migration-reports": renderMigrationReports(); break;
     case "trace": renderTrace(); break;
     case "reports": renderReports(); break;
     case "rules": renderRules(); break;
@@ -403,18 +500,22 @@ function route() {
     case "team-inboxes": renderTeamInboxes(); break;
     case "org-units": renderOrgUnits(); break;
     case "domains": renderDomains(); break;
+    case "domain-detail": renderDomainDetail(state.routeParam); break;
+    case "remote-domains": renderRemoteDomains(); break;
+    case "mail-flow": renderMailFlow(); break;
     case "roles": renderRoles(); break;
     case "provisioning": renderProvisioning(); break;
     case "policies": renderPolicies(); break;
     case "addons": renderAddons(); break;
     case "storage": renderStoragePolicy(); break;
     case "ai": renderAI(); break;
+    case "ai-governance": renderAIGovernance(); break;
     case "quarantine": renderQuarantine(); break;
     case "audit": renderAudit(); break;
     case "compliance": renderCompliance(); break;
     case "integrations": renderIntegrations(); break;
     case "enterprise-features": renderEnterpriseFeatures(); break;
-    case "analytics": renderAnalytics(); break;
+    case "analytics": renderLensAnalytics(); break;
     case "crm": renderCRM(); break;
     case "workspace": renderWorkspaceFeatures(); break;
     case "mcp": renderMCPGovernance(); break;
@@ -478,7 +579,7 @@ function licenseGateView(error) {
   const details = error && error.details ? error.details : {};
   const upgradeUrl = typeof details.upgradeUrl === "string" && /^https?:\/\//i.test(details.upgradeUrl) ? details.upgradeUrl : "";
   const upgradeAction = upgradeUrl
-    ? `<a class="btn primary" href="${esc(upgradeUrl)}" target="_blank" rel="noopener noreferrer">${icon("external")}View plans and upgrade</a>`
+    ? `<a class="btn primary" href="${esc(upgradeUrl)}" target="_blank" rel="noopener noreferrer">${icon("external")}View editions and upgrade</a>`
     : "";
   $("#viewRoot").innerHTML = `
     <div class="view-head">
@@ -489,7 +590,7 @@ function licenseGateView(error) {
       <span class="license-gate-icon">${icon("lock")}</span>
       <div class="license-gate-copy">
         <h2>Upgrade to unlock ${esc(label)}</h2>
-        <p>The rest of the administration console is still available. ${upgradeUrl ? "Open the licensing portal to compare plans or renew the license." : "Ask your Alt8Mail administrator or support to add the"} <code>${esc(feature || "required")}</code>${upgradeUrl ? "" : " entitlement to the license"}. This page unlocks as soon as the license is updated.</p>
+        <p>The rest of the administration console is still available. ${upgradeUrl ? "Open the licensing portal to compare editions or renew the license." : "Ask your Alt8Mail administrator or support to add the"} <code>${esc(feature || "required")}</code>${upgradeUrl ? "" : " entitlement to the license"}. This page unlocks as soon as the license is updated.</p>
         <div class="license-gate-meta"><span>Feature key</span><code>${esc(feature || "unknown")}</code>${feature ? `<button class="btn secondary small" type="button" data-copy-feature>${icon("key")}Copy</button>` : ""}</div>
         <div class="license-gate-actions">${upgradeAction}<button class="btn secondary" type="button" data-go-settings>${icon("building")}Organization settings</button></div>
       </div>
@@ -522,99 +623,17 @@ function viewError(error) {
    Overview
 ------------------------------------------------------------ */
 function renderEnterpriseRequired(view) {
-  const title = enterpriseViewTitles[view] || "Enterprise capability";
-  $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>${esc(title)}</h1><p>This capability is part of Alt8Mail Enterprise.</p></div></div><div class="card card-pad"><div class="empty">${icon("lock", 22)}<h3>Enterprise edition required</h3><p>The community build does not include ${esc(title)}. Install the Alt8Mail enterprise release and upload a valid license to use it.</p></div></div>`;
+  renderEnterpriseShowcase(view);
 }
 
 async function renderOverview() {
-  loading("Overview");
+  if (window.A8M_DASHBOARD?.render) return window.A8M_DASHBOARD.render();
+  loading("Dashboard");
   try {
     await loadBootstrap();
     const stats = state.stats || {};
-    const users = stats.users || {};
-    const domains = stats.domains || {};
-    const posture = stats.posture || {};
-    const storage = stats.storage || {};
-    const mailImports = stats.mailImports || {};
-    const blocklist = stats.blocklist || {};
-    const usedPercent = storage.quotaBytes > 0 ? Math.round((storage.usedBytes / storage.quotaBytes) * 100) : 0;
-    $("#viewRoot").innerHTML = `
-      <div class="view-head">
-        <div><h1>Good ${greeting()}, ${esc((state.admin.name || "admin").split(" ")[0])}</h1><p>Here is the security and administration posture for ${esc(state.activeTenant.name)}.</p></div>
-        <div class="view-actions">${can("policies.manage") ? `<button class="btn secondary" data-action="go-policies">${icon("sliders")}Review policies</button>` : ""}${can("users.create") ? `<button class="btn primary" data-action="new-user">${icon("plus")}Add user</button>` : ""}</div>
-      </div>
-      ${state.license?.overLimit
-        ? `<div class="group-role-notice" style="margin-bottom:14px;border-color:var(--warn)">${icon("alert")}<span><b>Licensed-user count exceeded.</b> This organization is using ${Number(state.license.usedSeats || 0).toLocaleString()} of ${Number(state.license.seats || 0).toLocaleString()} licensed users. Mail delivery and user creation continue; update the license to cover the additional users.${state.license.portalUrl ? ` <a href="${esc(state.license.portalUrl)}/pricing" target="_blank" rel="noopener noreferrer">Update license</a>` : ""}</span></div>`
-        : state.license?.warning
-          ? `<div class="group-role-notice" style="margin-bottom:14px">${icon("alert")}<span><b>Approaching the licensed-user count.</b> This organization is using ${Number(state.license.usedSeats || 0).toLocaleString()} of ${Number(state.license.seats || 0).toLocaleString()} licensed users. No action is required yet.${state.license.portalUrl ? ` <a href="${esc(state.license.portalUrl)}/pricing" target="_blank" rel="noopener noreferrer">View plans</a>` : ""}</span></div>`
-          : ""}
-      <div class="stat-grid">
-        <div class="stat-card"><span class="stat-label">${icon("users")}Active users</span><span class="stat-value">${users.active ?? 0}</span><span class="stat-meta">${users.total ?? 0} total · ${users.suspended ?? 0} suspended</span></div>
-        <div class="stat-card"><span class="stat-label">${icon("group")}Groups</span><span class="stat-value">${stats.groups ?? 0}</span><span class="stat-meta">${stats.orgUnits ?? 0} org units configured</span></div>
-        <div class="stat-card"><span class="stat-label">${icon("globe")}Domains</span><span class="stat-value">${domains.total ?? 0}</span><span class="stat-meta">${domains.pending ? `${domains.pending} awaiting DNS` : "All domains verified"}</span></div>
-        <div class="stat-card"><span class="stat-label">${icon("grid")}Storage used</span><span class="stat-value">${esc(formatBytes(storage.usedBytes))}</span><span class="stat-meta">of ${esc(formatBytes(storage.quotaBytes))} · ${usedPercent}%</span></div>
-      </div>
-      ${(mailImports.active || mailImports.awaitingMapping) ? `<a class="import-alert" href="#/mailboxes/import"><span class="import-alert-icon">${icon("refresh")}</span><div><b>Mailbox migration in progress</b><small>${mailImports.active || 0} running · ${mailImports.awaitingMapping || 0} awaiting mapping · ${mailImports.importedMessages || 0} messages copied so far</small></div><span class="import-alert-link">Open migration ${icon("chevron-right")}</span></a>` : ""}
-      <div class="dashboard-grid">
-        <div class="card">
-          <div class="card-head"><div><h2>Security posture</h2><p>Controls that protect this organization.</p></div><span class="badge ${mfaScore(posture)}">${(posture.mfaCoverage || 0) >= 90 ? "Strong" : (posture.mfaCoverage || 0) >= 50 ? "Improving" : "Needs attention"}</span></div>
-          <div class="policy-ring">
-            <div class="ring" style="--value:${posture.mfaCoverage || 0}"><strong>${posture.mfaCoverage || 0}%</strong><small>MFA</small></div>
-            <div class="ring-copy"><h3>Multi-factor coverage</h3><p>${posture.mfaUsers || 0} of ${posture.mfaTarget || 0} active users have an authenticator. Enforcement is controlled by policy.</p>
-              <div class="check-list">
-                <div class="check-item"><span class="check-dot ${(posture.mfaCoverage || 0) >= 90 ? "good" : "warn"}">${icon((posture.mfaCoverage || 0) >= 90 ? "check" : "alert")}</span>Authenticator coverage ${posture.mfaCoverage || 0}%</div>
-                <div class="check-item"><span class="check-dot ${(posture.domainHealth || 0) >= 100 ? "good" : "warn"}">${icon((posture.domainHealth || 0) >= 100 ? "check" : "alert")}</span>Domain DNS health ${posture.domainHealth || 0}%</div>
-                <div class="check-item"><span class="check-dot good">${icon("check")}</span>${posture.adminAccounts || 0} delegated admin account${posture.adminAccounts === 1 ? "" : "s"}</div>
-              </div>
-            </div>
-          </div>
-          <div class="audit-mini" style="border-top:1px solid var(--line);margin-top:4px">
-            ${(stats.recentAudit || []).slice(0, 4).map((entry) => auditMini(entry)).join("") || `<div class="empty-mini" style="padding:18px 19px">No administrative activity yet.</div>`}
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-head"><div><h2>Quick actions</h2><p>Common administration tasks.</p></div></div>
-          <div class="quick-grid">
-            ${can("users.create") ? quick("users", "plus", "Add a user", "Create a mailbox and identity", "new-user") : ""}
-            ${can("users.create") ? quick("list", "arrow-up", "Import users", "CSV or Excel account creation", "import-users") : ""}
-            ${can("users.create") ? quick("mail", "arrow-up", "Import mailboxes", "Bring mail from another provider", "import-mailboxes") : ""}
-            ${can("groups.manage") ? quick("group", "plus", "Create a group", "Distribution and security groups", "new-group") : ""}
-            ${can("domains.manage") ? quick("globe", "plus", "Add a domain", "Start DNS verification", "new-domain") : ""}
-            ${can("policies.manage") ? quick("shield", "sliders", "Review policies", "MFA, mail and sharing controls", "go-policies") : ""}
-            ${can("audit.read") ? quick("list", "list", "Open audit log", "Inspect administrative changes", "go-audit") : ""}
-          </div>
-          <div class="card-pad" style="border-top:1px solid var(--line);padding-top:15px">
-            <div class="stat-label" style="margin-bottom:8px">${icon("clock")}Last 24 hours</div>
-            <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="muted" style="font-size:11px">Sign-ins</span><b style="font-size:18px">${stats.logins24h || 0}</b></div>
-          </div>
-        </div>
-      </div>
-      <div class="card" style="margin-top:14px">
-        <div class="card-head"><div><h2>Blocklist health</h2><p>Confirmed threat intelligence and the blocks it produced for ${esc(state.activeTenant.name)}.</p></div>${Number(blocklist.confirmed || 0) ? '<span class="badge pending">Protection active</span>' : '<span class="badge active">Clear</span>'}</div>
-        <div class="card-pad">
-          <div class="stat-grid" style="margin:0">
-            <div class="stat-card"><span class="stat-label">${icon("shield")}Confirmed threats</span><span class="stat-value">${blocklist.confirmed || 0}</span><span class="stat-meta">${blocklist.pending || 0} awaiting review</span></div>
-            <div class="stat-card"><span class="stat-label">${icon("alert")}Blocks fired · 7 days</span><span class="stat-value">${blocklist.blocksWeek || 0}</span><span class="stat-meta">Rejected at SMTP policy</span></div>
-            <div class="stat-card"><span class="stat-label">${icon("check")}Dismissed reports</span><span class="stat-value">${blocklist.dismissed || 0}</span><span class="stat-meta">Reviewed and unblocked</span></div>
-          </div>
-        </div>
-      </div>`;
+    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Dashboard</h1><p>The dashboard module did not load. Reload the page to try again.</p></div></div><div class="card card-pad"><div class="empty">${icon("alert")}<h3>Dashboard unavailable</h3><p>Refresh the admin console to load the dashboard bundle.</p></div></div>`;
   } catch (error) { viewError(error); }
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-}
-function mfaScore(posture) {
-  const value = posture.mfaCoverage || 0;
-  return value >= 90 ? "active" : value >= 50 ? "pending" : "suspended";
-}
-function quick(iconName, actionIcon, title, description, action) {
-  return `<button class="quick-action" data-action="${esc(action)}">${icon(iconName)}<b>${esc(title)}</b><small>${esc(description)}</small></button>`;
-}
-function auditMini(entry) {
-  return `<div class="audit-mini-item"><span class="audit-mini-icon">${icon("list")}</span><div class="audit-mini-copy"><b>${esc(entry.action)}</b><small>${esc(entry.actor || "System")} · ${esc(entry.target || "—")}</small></div><span class="audit-mini-time">${relativeTime(entry.createdAt)}</span></div>`;
 }
 
 /* ------------------------------------------------------------
@@ -633,6 +652,7 @@ async function loadUsers() {
   if (filter.q) params.set("q", filter.q);
   if (filter.status) params.set("status", filter.status);
   if (filter.role) params.set("role", filter.role);
+  if (filter.mfa) params.set("mfa", filter.mfa);
   if (filter.admin) params.set("admin", "true");
   if (filter.deleted) params.set("deleted", "true");
   const data = await api("users?" + params.toString());
@@ -641,38 +661,62 @@ async function loadUsers() {
   renderUsersView();
 }
 
+function userViewCounts() {
+  const users = state.stats?.users || {};
+  const posture = state.stats?.posture || {};
+  const mfaMissing = Math.max(0, Number(posture.mfaTarget || 0) - Number(posture.mfaUsers || 0));
+  return {
+    all: Number(users.total || 0),
+    active: Number(users.active || 0),
+    suspended: Number(users.suspended || 0),
+    mfa: mfaMissing,
+    admins: Number(posture.adminAccounts || 0)
+  };
+}
+
 function renderUsersView() {
   const items = state.users.items;
   const total = state.users.total;
   const page = state.userFilter.page;
   const pages = Math.max(1, Math.ceil(total / state.userFilter.limit));
+  const counts = userViewCounts();
+  const view = state.userFilter.view || "all";
+  const tabs = [
+    ["all", "All users", counts.all],
+    ["active", "Active", counts.active],
+    ["suspended", "Suspended", counts.suspended],
+    ["mfa", "MFA missing", counts.mfa],
+    ["admins", "Administrators", counts.admins]
+  ];
   $("#viewRoot").innerHTML = `
-    <div class="view-head">
-      <div><h1>Users</h1><p>Manage identities, access, quotas and mailbox configuration across ${esc(state.activeTenant.name)}.</p></div>
-      <div class="view-actions">${can("users.create") ? `<button class="btn secondary" data-action="import-users">${icon("list")}Import users</button><button class="btn secondary" data-action="import-mailboxes">${icon("refresh")}Import mailboxes</button><button class="btn primary" data-action="new-user">${icon("plus")}Add user</button>` : ""}</div>
+    <header class="page-head"><div>
+      <h1 class="page-title">Users</h1>
+      <p class="page-sub"><b>${counts.all.toLocaleString()}</b> <span>accounts</span> <span class="sep">·</span> <b>${counts.active.toLocaleString()}</b> <span>active</span> <span class="sep">·</span> <b>${counts.admins.toLocaleString()}</b> <span>administrators</span></p>
+      <p class="page-purpose">${icon("info", "icon-sm")}<span>Accounts, roles and mailbox access for your organization. Open a user for settings, mail telemetry and audit.</span></p>
+    </div><div class="head-actions">${can("users.create") ? `<button class="btn secondary" data-action="import-users">${icon("list")}Import users</button><button class="btn secondary" data-action="import-mailboxes">${icon("refresh")}Import mailboxes</button><button class="btn primary" data-action="new-user">${icon("plus")}Add user</button>` : ""}</div></header>
+    <div class="view-tabs" role="tablist" aria-label="User views">
+      ${tabs.map(([id, label, count]) => `<button class="tab" role="tab" type="button" aria-selected="${view === id}" data-user-view="${id}">${label}<span class="tab-count">${count.toLocaleString()}</span></button>`).join("")}
     </div>
     <div class="toolbar">
-      <div class="search-box">${icon("search")}<input id="userSearch" type="search" placeholder="Search name, email, title…" value="${esc(state.userFilter.q)}"></div>
-      <select id="userStatusFilter" aria-label="Filter status">
+      <div class="toolbar-search">${icon("search")}<input class="input" id="userSearch" type="search" placeholder="Search name, email, title…" aria-label="Search users" value="${esc(state.userFilter.q)}"></div>
+      <select class="select" id="userStatusFilter" aria-label="Filter status">
         ${["", "active", "suspended", "invited", "deleted"].map((value) => `<option value="${value}" ${state.userFilter.status === value ? "selected" : ""}>${value === "" ? "All statuses" : value[0].toUpperCase() + value.slice(1)}</option>`).join("")}
       </select>
-      <select id="userRoleFilter" aria-label="Filter role">
+      <select class="select" id="userRoleFilter" aria-label="Filter role">
         ${["", "owner", "admin", "member", "readonly"].map((value) => `<option value="${value}" ${state.userFilter.role === value ? "selected" : ""}>${value === "" ? "All roles" : roleLabel(value)}</option>`).join("")}
       </select>
-      <label class="btn ghost small" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="userAdminFilter" ${state.userFilter.admin ? "checked" : ""}>Admins only</label>
-      <span style="flex:1"></span>
-      <span class="muted" style="font-size:11px">${total} user${total === 1 ? "" : "s"}</span>
+      <label class="switch-inline" style="font-size:11px"><input type="checkbox" id="userAdminFilter" ${state.userFilter.admin ? "checked" : ""}><span>Admins only</span></label>
+      <span class="toolbar-spacer"></span>
+      <span class="toolbar-count"><b>${total.toLocaleString()}</b> <span>users</span></span>
     </div>
-    <div class="bulk-bar" id="userBulkBar" ${state.selectedUsers.size ? "" : "hidden"}><b id="bulkCount">${state.selectedUsers.size}</b><span>selected</span><span class="spacer"></span><button class="btn small secondary" data-action="bulk-activate">Activate</button><button class="btn small secondary" data-action="bulk-suspend">Suspend</button><button class="btn small danger" data-action="bulk-delete">Close accounts</button></div>
+    ${state.selectedUsers.size ? `<div class="bulkbar" id="userBulkBar"><strong id="bulkCount">${state.selectedUsers.size} selected</strong><span class="bulk-actions"><button type="button" data-action="bulk-activate">Activate</button><button type="button" data-action="bulk-suspend">Suspend</button><button type="button" data-action="bulk-delete">Close accounts</button></span><button class="bulk-clear" type="button" id="clearUserBulk">Clear</button></div>` : `<div class="bulkbar" id="userBulkBar" hidden><strong id="bulkCount">0 selected</strong><span class="bulk-actions"><button type="button" data-action="bulk-activate">Activate</button><button type="button" data-action="bulk-suspend">Suspend</button><button type="button" data-action="bulk-delete">Close accounts</button></span><button class="bulk-clear" type="button" id="clearUserBulk">Clear</button></div>`}
     <div class="table-wrap">
-      <div class="table-scroll">
-        <table class="data">
-          <thead><tr><th class="check-col"><input type="checkbox" id="selectAllUsers" aria-label="Select all users"></th><th>User</th><th>Status</th><th>Role</th><th>Org unit</th><th>MFA</th><th>Last sign-in</th><th>Storage</th><th></th></tr></thead>
-          <tbody>${items.map(userRow).join("") || `<tr><td colspan="9"><div class="empty">${icon("users")}<h3>No users found</h3><p>Adjust the filters or add a new user.</p></div></td></tr>`}</tbody>
-        </table>
-      </div>
-      <div class="pagination"><span>Page ${page} of ${pages} · ${total} total</span><span style="display:flex;gap:5px"><button class="btn small secondary" data-action="users-prev" ${page <= 1 ? "disabled" : ""}>Previous</button><button class="btn small secondary" data-action="users-next" ${page >= pages ? "disabled" : ""}>Next</button></span></div>
-    </div>`;
+      <table class="table" aria-label="Users">
+        <thead><tr><th class="check-cell"><input type="checkbox" id="selectAllUsers" aria-label="Select all users"></th><th>User</th><th>Status</th><th>Role</th><th>Org unit</th><th>MFA</th><th>Last sign-in</th><th class="num">Storage</th><th class="row-action"><span class="visually-hidden">Open</span></th></tr></thead>
+        <tbody>${items.map(userRow).join("") || `<tr><td colspan="9"><div class="empty">${icon("users")}<h3>No users found</h3><p>Adjust the filters or add a new user.</p></div></td></tr>`}</tbody>
+      </table>
+    </div>
+    <div class="table-foot"><span>Page ${page} of ${pages} · ${total.toLocaleString()} total</span><span class="pagination"><button class="pager-btn" data-action="users-prev" ${page <= 1 ? "disabled" : ""} aria-label="Previous page">‹</button><button class="pager-btn" data-action="users-next" ${page >= pages ? "disabled" : ""} aria-label="Next page">›</button></span></div>`;
   bindUserList();
 }
 
@@ -680,16 +724,16 @@ function userRow(user) {
   const selected = state.selectedUsers.has(user.id);
   const status = user.deletedAt ? "suspended" : user.status;
   const actionToggle = status === "active" ? "suspend" : "activate";
-  return `<tr class="clickable" data-user-id="${esc(user.id)}">
-    <td class="check-col"><input type="checkbox" data-user-select="${esc(user.id)}" ${selected ? "checked" : ""} aria-label="Select ${esc(user.name)}"></td>
-    <td><div class="user-cell"><span class="avatar" style="background:${esc(user.color || "#34557a")}">${esc(user.initials || initials(user.name))}</span><div><b>${esc(user.name)}</b><small>${esc(user.email)}</small></div></div></td>
+  return `<tr class="clickable is-clickable${selected ? " is-selected" : ""}" tabindex="0" data-user-id="${esc(user.id)}">
+    <td class="check-cell"><input type="checkbox" data-user-select="${esc(user.id)}" ${selected ? "checked" : ""} aria-label="Select ${esc(user.name)}"></td>
+    <td><div class="user-cell"><span class="avatar" style="background:${esc(user.color || "#34557a")}">${esc(user.initials || initials(user.name))}</span><span class="user-copy"><span class="user-name">${esc(user.name)}</span><span class="user-email">${esc(user.email)}</span></span></div></td>
     <td>${badge(user.deletedAt ? "deleted" : user.status)}</td>
-    <td>${esc(roleLabel(user.role))}${user.isSystemAdmin ? ' <span class="badge system">System</span>' : ""}</td>
+    <td><span class="role-text">${esc(roleLabel(user.role))}</span>${user.isSystemAdmin ? ' <span class="badge system">System</span>' : ""}</td>
     <td>${esc(user.orgUnitName || "—")}</td>
     <td>${user.mfaEnabled ? `<span class="badge active">${icon("shield")} Enabled</span>` : `<span class="badge neutral">Not enrolled</span>`}</td>
-    <td><span class="cell-sub">${user.lastLoginAt ? relativeTime(user.lastLoginAt) : "Never"}</span></td>
-    <td><span class="cell-sub">${esc(formatBytes(user.usedBytes))} / ${esc(formatBytes(user.quotaBytes))}</span></td>
-    <td><div class="row-actions">
+    <td><span class="signin">${user.lastLoginAt ? relativeTime(user.lastLoginAt) : "Never"}</span></td>
+    <td class="num"><span class="signin">${esc(formatBytes(user.usedBytes))} / ${esc(formatBytes(user.quotaBytes))}</span></td>
+    <td class="row-action"><div class="row-actions">
       <button class="icon-button" data-user-action="${actionToggle}" data-user-id="${esc(user.id)}" title="${actionToggle === "suspend" ? "Suspend" : "Activate"}" aria-label="${actionToggle} ${esc(user.name)}">${icon(actionToggle === "suspend" ? "pause" : "play")}</button>
       <button class="icon-button" data-user-action="reset" data-user-id="${esc(user.id)}" title="Reset password" aria-label="Reset password for ${esc(user.name)}">${icon("key")}</button>
       <button class="icon-button" data-user-action="open" data-user-id="${esc(user.id)}" title="Open details" aria-label="Open ${esc(user.name)}">${icon("chevron-right")}</button>
@@ -704,9 +748,20 @@ function bindUserList() {
     clearTimeout(timer);
     timer = setTimeout(() => { state.userFilter.q = search.value.trim(); state.userFilter.page = 1; loadUsers().catch(showError); }, 300);
   });
-  $("#userStatusFilter")?.addEventListener("change", (event) => { state.userFilter.status = event.target.value; state.userFilter.page = 1; loadUsers().catch(showError); });
-  $("#userRoleFilter")?.addEventListener("change", (event) => { state.userFilter.role = event.target.value; state.userFilter.page = 1; loadUsers().catch(showError); });
-  $("#userAdminFilter")?.addEventListener("change", (event) => { state.userFilter.admin = event.target.checked; state.userFilter.page = 1; loadUsers().catch(showError); });
+  $$("[data-user-view]").forEach((button) => button.addEventListener("click", () => {
+    const next = button.dataset.userView;
+    state.userFilter.view = next;
+    state.userFilter.q = "";
+    state.userFilter.page = 1;
+    state.userFilter.status = next === "active" ? "active" : next === "suspended" ? "suspended" : "";
+    state.userFilter.mfa = next === "mfa" ? "missing" : "";
+    state.userFilter.admin = next === "admins";
+    state.userFilter.role = "";
+    loadUsers().catch(showError);
+  }));
+  $("#userStatusFilter")?.addEventListener("change", (event) => { state.userFilter.status = event.target.value; state.userFilter.view = "all"; state.userFilter.page = 1; loadUsers().catch(showError); });
+  $("#userRoleFilter")?.addEventListener("change", (event) => { state.userFilter.role = event.target.value; state.userFilter.view = "all"; state.userFilter.page = 1; loadUsers().catch(showError); });
+  $("#userAdminFilter")?.addEventListener("change", (event) => { state.userFilter.admin = event.target.checked; state.userFilter.view = "all"; state.userFilter.page = 1; loadUsers().catch(showError); });
   $("#selectAllUsers")?.addEventListener("change", (event) => {
     $$("[data-user-select]").forEach((checkbox) => {
       checkbox.checked = event.target.checked;
@@ -718,6 +773,11 @@ function bindUserList() {
     if (checkbox.checked) state.selectedUsers.add(checkbox.dataset.userSelect); else state.selectedUsers.delete(checkbox.dataset.userSelect);
     updateBulkBar();
   }));
+  $("#clearUserBulk")?.addEventListener("click", () => {
+    state.selectedUsers.clear();
+    $$("[data-user-select]").forEach((checkbox) => { checkbox.checked = false; });
+    updateBulkBar();
+  });
 }
 
 function updateBulkBar() {
@@ -725,7 +785,7 @@ function updateBulkBar() {
   if (!bar) return;
   bar.hidden = state.selectedUsers.size === 0;
   const count = $("#bulkCount");
-  if (count) count.textContent = String(state.selectedUsers.size);
+  if (count) count.textContent = `${state.selectedUsers.size} selected`;
 }
 
 async function openUserDrawer(id) {
@@ -866,13 +926,32 @@ async function userAction(action, id, button) {
   if (action === "suspend" || action === "activate") return toggleUserStatus(id, action);
 }
 
-async function resetPasswordModal(id) {
-  if (!(await confirmDialog("Reset password", "A new temporary web password and mailbox password will be generated. All sessions will be revoked.", "Generate new passwords"))) return;
-  try {
-    const data = await api(`users/${encodeURIComponent(id)}/reset-password`, { method: "POST", body: {} });
-    showCredentials("Temporary credentials", data, "The user must sign in with these credentials. They will not be shown again.");
-    if (state.drawerUser && state.view !== "user-detail") openUserDrawer(id);
-  } catch (error) { showError(error); }
+async function resetPasswordModal(id, targetUser = null) {
+  const user = targetUser || state.drawerUser || (state.users?.items || []).find((item) => item.id === id) || null;
+  openModal({
+    title: "Reset password",
+    subtitle: "Generate a new temporary web password and mailbox password for this account.",
+    iconName: "key",
+    body: `<div class="reset-password-user">${icon("user", "reset-password-user-icon")}<div><b>${esc(user?.name || "This user")}</b><small>${esc(user?.email || "Account credentials will be regenerated")}</small></div></div>
+      <div class="reset-password-facts">
+        <div>${icon("key")}<span><b>Temporary web password</b><small>Used to sign in to webmail and the admin console, if this account has admin access.</small></span></div>
+        <div>${icon("mail")}<span><b>Separate mailbox password</b><small>Used by IMAP, SMTP and other mail clients. Both passwords are shown once.</small></span></div>
+        <div>${icon("devices")}<span><b>Sessions revoked</b><small>Every active web and mail session for this user is signed out immediately.</small></span></div>
+      </div>
+      <div class="reset-password-warning">${icon("alert", "icon-sm")}<span>Copy the generated credentials before closing the next screen. Alt8Mail cannot show them again.</span></div>`,
+    footer: `<button class="btn secondary" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-reset-password-confirm>${icon("key")}Generate new passwords</button>`
+  });
+  const layer = $(`[data-modal-layer="${modalStack[modalStack.length - 1].id}"]`);
+  layer?.querySelector("[data-reset-password-confirm]")?.addEventListener("click", async (event) => {
+    setBusy(event.currentTarget, true, "Generating…");
+    try {
+      const data = await api(`users/${encodeURIComponent(id)}/reset-password`, { method: "POST", body: {} });
+      closeModal();
+      showCredentials("Temporary credentials", data, "The user must sign in with these credentials. They will not be shown again.");
+      if (state.view === "user-detail" && typeof renderUserPage === "function") renderUserPage(id);
+      else if (state.drawerUser) openUserDrawer(id);
+    } catch (error) { showError(error); setBusy(event.currentTarget, false); }
+  });
 }
 
 async function resetMfaModal(id) {
@@ -966,6 +1045,10 @@ function userFormFields(user = {}) {
 }
 
 function openNewUserModal() {
+  if (window.A8M_ADD_USER?.open) {
+    window.A8M_ADD_USER.open();
+    return;
+  }
   openModal({
     title: "Add a user",
     subtitle: "Pick the verified domain, enter the mailbox name and optionally set the first password.",
@@ -1127,35 +1210,52 @@ async function renderGroups() {
     const data = await api("groups?limit=200");
     state.groups = Array.isArray(data.groups) ? data.groups : [];
     state.groupFilter = state.groupFilter || { q: "", type: "", status: "" };
+    const groups = state.groups;
+    const filter = state.groupFilter;
+    const totalMembers = groups.reduce((total, group) => total + Number(group.members || 0), 0);
+    const typeCounts = groups.reduce((counts, group) => {
+      counts[group.type] = (counts[group.type] || 0) + 1;
+      return counts;
+    }, {});
+    const typeTabs = [
+      ["", "All groups", groups.length],
+      ["distribution", "Distribution", typeCounts.distribution || 0],
+      ["dynamic", "Dynamic", typeCounts.dynamic || 0],
+      ["security", "Security", typeCounts.security || 0],
+      ["shared", "Shared mailbox", typeCounts.shared || 0]
+    ];
     $("#viewRoot").innerHTML = `
-      <div class="view-head"><div><h1>Groups</h1><p>Distribution, dynamic, security and shared-mailbox groups for ${esc(state.activeTenant.name)}.</p></div>${can("groups.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-group">${icon("plus")}Create group</button></div>` : ""}</div>
-      <div class="group-toolbar">
-        <input class="input" id="groupSearch" type="search" placeholder="Search groups" aria-label="Search groups" value="${esc(state.groupFilter.q || "")}">
-        <select class="input" id="groupTypeFilter" aria-label="Filter by type">
-          <option value="">All types</option>
-          ${[["distribution", "Distribution"], ["dynamic", "Dynamic distribution"], ["security", "Mail-enabled security"], ["shared", "Shared mailbox"]].map(([value, label]) => `<option value="${value}" ${state.groupFilter.type === value ? "selected" : ""}>${label}</option>`).join("")}
-        </select>
-        <select class="input" id="groupStatusFilter" aria-label="Filter by status">
-          <option value="">All statuses</option>
-          <option value="active" ${state.groupFilter.status === "active" ? "selected" : ""}>Active</option>
-          <option value="archived" ${state.groupFilter.status === "archived" ? "selected" : ""}>Archived</option>
-        </select>
-        <span class="spacer"></span>
-        <span class="group-count" id="groupCount"></span>
+      <header class="page-head"><div>
+        <h1 class="page-title">Groups</h1>
+        <p class="page-sub"><b>${groups.length.toLocaleString()}</b> <span>groups</span> <span class="sep">·</span> <b>${totalMembers.toLocaleString()}</b> <span>members</span></p>
+      </div>${can("groups.manage") ? `<div class="head-actions"><button class="btn primary" type="button" data-action="new-group">${icon("plus")}Create group</button></div>` : ""}</header>
+      <div class="view-tabs" role="tablist" aria-label="Group types">
+        ${typeTabs.map(([value, label, count]) => `<button class="tab" role="tab" type="button" aria-selected="${filter.type === value}" data-group-type-tab="${value}">${label}<span class="tab-count">${count.toLocaleString()}</span></button>`).join("")}
       </div>
-      <div class="card card-pad" id="groupTableCard">
-        <div class="table-wrap">
-          <div class="table-scroll">
-            <table class="data">
-              <thead><tr><th>Name</th><th>Type</th><th>Privacy</th><th>Owners</th><th>Members</th><th>Status</th><th>Created</th></tr></thead>
-              <tbody id="groupRows"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>`;
+      <div class="toolbar">
+        <div class="toolbar-search">${icon("search")}<input class="input" id="groupSearch" type="search" placeholder="Search name, address or description" aria-label="Search groups" value="${esc(filter.q || "")}"></div>
+        <select class="select" id="groupStatusFilter" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="active" ${filter.status === "active" ? "selected" : ""}>Active</option>
+          <option value="archived" ${filter.status === "archived" ? "selected" : ""}>Archived</option>
+        </select>
+        <span class="toolbar-spacer"></span>
+        <span class="toolbar-count" id="groupCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="table" aria-label="Groups">
+          <thead><tr><th>Name</th><th>Type</th><th>Privacy</th><th class="num">Owners</th><th class="num">Members</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody id="groupRows"></tbody>
+        </table>
+      </div>
+      <div class="table-foot"><span id="groupFootCount"></span><span class="pagination"><button class="pager-btn" type="button" aria-current="page">1</button></span></div>`;
     $("#groupSearch")?.addEventListener("input", (event) => { state.groupFilter.q = event.target.value; renderGroupRows(); });
-    $("#groupTypeFilter")?.addEventListener("change", (event) => { state.groupFilter.type = event.target.value; renderGroupRows(); });
     $("#groupStatusFilter")?.addEventListener("change", (event) => { state.groupFilter.status = event.target.value; renderGroupRows(); });
+    $$("[data-group-type-tab]").forEach((button) => button.addEventListener("click", () => {
+      state.groupFilter.type = button.dataset.groupTypeTab;
+      $$("[data-group-type-tab]").forEach((tab) => tab.setAttribute("aria-selected", String(tab === button)));
+      renderGroupRows();
+    }));
     $('[data-action="new-group"]')?.addEventListener("click", openNewGroupWizard);
     renderGroupRows();
   } catch (error) { viewError(error); }
@@ -1173,22 +1273,35 @@ function renderGroupRows() {
   const rows = $("#groupRows");
   if (!rows) return;
   const count = $("#groupCount");
-  if (count) count.textContent = `${groups.length} group${groups.length === 1 ? "" : "s"}`;
+  if (count) count.innerHTML = `<b>${groups.length}</b> <span>group${groups.length === 1 ? "" : "s"}</span>`;
+  const foot = $("#groupFootCount");
+  if (foot) foot.textContent = `${groups.length} of ${(state.groups || []).length} groups shown`;
+  $$("[data-group-type-tab]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.groupTypeTab === (filter.type || ""))));
   if (!groups.length) {
-    rows.innerHTML = `<tr><td colspan="7"><div class="empty">${icon("group")}<h3>${(state.groups || []).length ? "No groups match these filters" : "No groups yet"}</h3><p>${(state.groups || []).length ? "Clear the search or filters to see the rest of the directory." : "Create a distribution list or security group to organize access."}</p>${(state.groups || []).length ? "" : (can("groups.manage") ? `<button class="btn primary" type="button" data-empty-new-group>${icon("plus")}Create group</button>` : "")}</div></td></tr>`;
+    const hasGroups = (state.groups || []).length > 0;
+    rows.innerHTML = `<tr><td colspan="7"><div class="empty">${icon(hasGroups ? "search" : "group")}<h3>${hasGroups ? "No groups match these filters" : "No groups yet"}</h3><p>${hasGroups ? "Clear the search or filters to see the rest of the directory." : "Create a distribution list or security group to organize access."}</p>${hasGroups ? `<button class="btn secondary" type="button" data-empty-clear-group>${icon("refresh")}Clear filters</button>` : (can("groups.manage") ? `<button class="btn primary" type="button" data-empty-new-group>${icon("plus")}Create group</button>` : "")}</div></td></tr>`;
     $("[data-empty-new-group]")?.addEventListener("click", openNewGroupWizard);
+    $("[data-empty-clear-group]")?.addEventListener("click", () => { state.groupFilter = { q: "", type: "", status: "" }; renderGroups().catch(showError); });
     return;
   }
-  rows.innerHTML = groups.map((group) => `<tr class="clickable" data-group-id="${esc(group.id)}">
-    <td><div class="group-table-name"><span class="entity-icon">${icon("group")}</span><div><b>${esc(group.name)}</b><small>${esc(group.email)}</small></div></div></td>
+  rows.innerHTML = groups.map((group) => `<tr class="is-clickable" tabindex="0" data-group-id="${esc(group.id)}">
+    <td data-i18n-ignore><div class="group-table-name"><span class="entity-icon">${icon("group")}</span><div><b>${esc(group.name)}</b><small>${esc(group.email)}</small></div></div></td>
     <td>${esc(groupTypeLabel(group.type))}</td>
     <td>${esc(group.privacy === "public" ? "Public" : "Private")}</td>
-    <td>${Number(group.owners || 0)}</td>
-    <td>${group.type === "dynamic" ? `<span class="muted">Dynamic</span><small class="cell-sub">computed</small>` : `${Number(group.members || 0)}${Number(group.nested || 0) ? `<small class="cell-sub">+${Number(group.nested)} nested group${Number(group.nested) === 1 ? "" : "s"}</small>` : ""}`}</td>
+    <td class="num">${Number(group.owners || 0)}</td>
+    <td class="num">${group.type === "dynamic" ? `<span class="muted">Dynamic</span><small class="cell-sub">computed</small>` : `${Number(group.members || 0)}${Number(group.nested || 0) ? `<small class="cell-sub">+${Number(group.nested)} nested group${Number(group.nested) === 1 ? "" : "s"}</small>` : ""}`}</td>
     <td>${badge(group.status)}</td>
     <td>${esc(formatDate(group.createdAt))}</td>
   </tr>`).join("");
-  $$("[data-group-id]").forEach((card) => card.addEventListener("click", () => openGroupDrawer(card.dataset.groupId)));
+  $$("[data-group-id]").forEach((row) => {
+    const open = () => openGroupDrawer(row.dataset.groupId);
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      open();
+    });
+  });
 }
 
 const GROUP_DYNAMIC_FIELDS = [
@@ -1571,7 +1684,7 @@ function renderGroupWizard() {
   const steps = groupWizardSteps();
   body.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${steps.map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${wizard.step === 0 ? groupWizardTypeStep() : wizard.step === 1 ? groupWizardBasicsStep() : wizard.step === 2 ? groupWizardPeopleStep("owners") : wizard.step === 3 ? groupWizardPeopleStep("members") : wizard.step === 4 ? groupWizardSettingsStep() : groupWizardReviewStep()}${wizard.error ? `<div class="wizard-error">${esc(wizard.error)}</div>` : ""}</div></div>`;
   foot.innerHTML = `<button class="btn secondary" type="button" data-wizard-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-wizard-next>${wizard.step === steps.length - 1 ? "Create group" : "Next"}</button>`;
-  $("[data-modal-close]", foot)?.addEventListener("click", closeModal);
+  $("[data-modal-close]", foot)?.addEventListener("click", () => closeModal());
   $$('input[name="groupType"]').forEach((radio) => radio.addEventListener("change", () => {
     state.groupWizard.data.type = radio.value;
     state.groupWizard.dynamicPreview = null;
@@ -2086,17 +2199,161 @@ async function submitOrgUnitForm(formId, unitId) {
 /* ------------------------------------------------------------
    Domains
 ------------------------------------------------------------ */
+function domainStateMeta(domain) {
+  if (domain.mailReady) return { label: "Verified", cls: "good" };
+  if (domain.status === "pending") return { label: "Pending DNS", cls: "warn" };
+  if (domain.status === "manual") return domain.mailReady ? { label: "Verified", cls: "good" } : { label: "Attention", cls: "danger" };
+  if (domain.status === "failed") return { label: "Attention", cls: "danger" };
+  return { label: "Attention", cls: "danger" };
+}
+
+function domainCheckScore(domain) {
+  const checks = domain.checks || {};
+  const values = [checks.verification, checks.mx, checks.spf, checks.dkim, checks.dmarc];
+  return { passed: values.filter(Boolean).length, total: values.length };
+}
+
+function domainRecordValue(domain, purpose) {
+  const record = (domain.records || []).find((item) => String(item.purpose || "").toLowerCase().includes(purpose));
+  return record?.value || "";
+}
+
+function domainRecordRows(domain) {
+  const checks = domain.checks || {};
+  const dmarcValue = domainRecordValue(domain, "dmarc") || "No record found";
+  const mtaMode = domain.mtaStsMode || "none";
+  const mtaValue = mtaMode === "none"
+    ? "No policy found"
+    : `mode: ${mtaMode} · max_age=${Number(domain.mtaStsMaxAge || 0)}`;
+  const mtaState = mtaMode === "none" ? "missing" : domain.mtaStsVerified ? "good" : mtaMode === "testing" ? "warn" : "missing";
+  return [
+    { type: "MX", value: domainRecordValue(domain, "inbound mail routing") || "Not provisioned", state: checks.mx ? "good" : "missing", label: checks.mx ? "Verified" : "Missing" },
+    { type: "SPF", value: domainRecordValue(domain, "spf") || "Not provisioned", state: checks.spf ? "good" : "missing", label: checks.spf ? "Verified" : "Missing" },
+    { type: "DKIM", value: domainRecordValue(domain, "dkim") || (domain.dkimKeyReady ? "Key provisioned" : "Provisioning"), state: checks.dkim ? "good" : "missing", label: checks.dkim ? "Verified" : domain.dkimKeyReady ? "Missing" : "Provisioning" },
+    { type: "DMARC", value: dmarcValue, state: checks.dmarc ? "good" : "missing", label: checks.dmarc ? "Verified" : "Missing" },
+    { type: "MTA-STS", value: mtaValue, state: mtaState, label: mtaState === "good" ? "Verified" : mtaState === "warn" ? "Testing" : "Missing" },
+  ];
+}
+
+function domainDetailNotice(domain) {
+  const mtaMode = domain.mtaStsMode || "none";
+  if (domain.mailReady && mtaMode === "none") return "";
+  const missing = [];
+  const checks = domain.checks || {};
+  if (!checks.verification) missing.push("Ownership verification");
+  if (!checks.mx) missing.push("MX");
+  if (!checks.spf) missing.push("SPF");
+  if (!checks.dkim) missing.push("DKIM");
+  if (!checks.dmarc) missing.push("DMARC");
+  if (mtaMode === "none" || !domain.mtaStsVerified) missing.push("MTA-STS");
+  if (!missing.length) return "";
+  const records = missing.map((item) => window.A8M_I18N?.t(item) || item).join(", ");
+  const template = missing.length === 1
+    ? "{records} record is missing. Mail from this domain is not protected and cannot be fully verified."
+    : "{records} records are missing. Mail from this domain is not protected and cannot be fully verified.";
+  return window.A8M_I18N?.t(template, { records }) || template.replace("{records}", records);
+}
+
+function domainDetailMarkup(domain) {
+  const stateMeta = domainStateMeta(domain);
+  const records = domainRecordRows(domain);
+  const good = records.filter((record) => record.state === "good").length;
+  const notice = domainDetailNotice(domain);
+  const transport = (domain.mtaStsMode || "none") === "none" ? "Not enforced" : domain.mtaStsMode === "testing" ? "TLS testing" : "TLS enforced";
+  return `<aside class="domain-detail" aria-label="Domain detail: ${esc(domain.domain)}">
+    <div class="detail-head"><div class="detail-head-top"><div><h2>${esc(domain.domain)}</h2><span class="status ${stateMeta.cls}"><span class="dot ${stateMeta.cls}"></span>${stateMeta.label}</span></div></div></div>
+    ${notice ? `<div class="detail-section"><div class="notice warn"><span class="dot warn"></span><span>${esc(notice)}</span></div></div>` : ""}
+    <section class="detail-section"><h3>DNS records · ${good}/${records.length} verified</h3><ul class="records">${records.map((record) => `<li class="record"><span class="record-type">${record.type}</span><span class="record-value${record.state === "missing" ? " missing" : ""}" title="${esc(record.value)}">${esc(record.value)}</span><span class="record-state ${record.state}">${record.label}</span>${record.value && record.state !== "missing" ? `<button class="icon-btn record-copy" type="button" aria-label="Copy ${record.type} record" data-domain-copy="${esc(record.value)}">${icon("copy", "icon-sm")}</button>` : ""}</li>`).join("")}</ul></section>
+    <section class="detail-section"><h3>Domain posture</h3><div class="meta-grid">
+      <div><div class="meta-label">DMARC policy</div><div class="meta-value mono">${esc(domain.dmarcPolicy || "none")}</div></div>
+      <div><div class="meta-label">Transport</div><div class="meta-value mono">${esc(transport)}</div></div>
+      <div><div class="meta-label">Mailboxes</div><div class="meta-value mono">${Number(domain.mailboxCount || 0).toLocaleString()}</div></div>
+      <div><div class="meta-label">Region</div><div class="meta-value mono">${esc(state.activeTenant?.region || "—")}</div></div>
+      <div><div class="meta-label">Owner</div><div class="meta-value">${esc(state.admin?.name || "Organization administrator")}</div></div>
+      <div><div class="meta-label">Added</div><div class="meta-value mono">${domain.createdAt ? formatDate(domain.createdAt) : "—"}</div></div>
+    </div></section>
+    <div class="detail-foot">${can("domains.manage") ? `<button class="btn sm primary" type="button" data-domain-check="${esc(domain.id)}">${icon("refresh")}Check DNS</button><button class="btn sm" type="button" data-domain-manage="${esc(domain.id)}">Manage</button>` : ""}<span class="detail-foot-note">${domain.lastCheckedAt ? `Checked ${relativeTime(domain.lastCheckedAt)}` : "Not checked yet"}</span></div>
+  </aside>`;
+}
+
 async function renderDomains() {
   loading("Domains");
   try {
     const data = await api("domains");
     const domains = data.domains || [];
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Domains</h1><p>Mail domains, DNS ownership and authentication records for ${esc(state.activeTenant.name)}.</p></div>${can("domains.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-domain">${icon("plus")}Add domain</button></div>` : ""}</div><div class="entity-grid">${domains.map(domainCard).join("") || `<div class="card card-pad"><div class="empty">${icon("globe")}<h3>No domains</h3><p>Add the domain your organization sends and receives mail on.</p></div></div>`}</div><div class="card" style="margin-top:16px"><div class="card-head"><div><h2>DMARC aggregate reports</h2><p>Aggregated authentication outcomes from the last 30 days. A pass rate below 90% with failures raises an alert.</p></div></div><div class="card-pad" id="dmarcSummary"><div class="settings-note">Loading DMARC summary…</div></div><div class="card-pad" style="border-top:1px solid var(--line)" id="dmarcPoller"><div class="settings-note">Loading DMARC poller…</div></div></div>`;
     state.domains = domains;
-    loadDMARCSummary().catch(() => {});
-    loadDMARCPoller().catch(() => {});
-    $$("[data-domain-id]").forEach((card) => card.addEventListener("click", () => openDomainDrawer(card.dataset.domainId)));
+    if (!domains.some((domain) => domain.id === state.domainId)) state.domainId = domains[0]?.id || null;
+    const selected = domains.find((domain) => domain.id === state.domainId) || domains[0] || null;
+    const verified = domains.filter((domain) => domain.mailReady).length;
+    const attention = domains.length - verified;
+    const totalMailboxes = domains.reduce((total, domain) => total + Number(domain.mailboxCount || 0), 0);
+    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Domains</h1><p>${domains.length} domain${domains.length === 1 ? "" : "s"} <span class="sep">·</span> ${verified} verified <span class="sep">·</span> ${attention} need attention</p></div>${can("domains.manage") ? `<div class="view-actions"><button class="btn ghost" type="button" data-domain-check-all>${icon("refresh")}Check all</button><button class="btn primary" type="button" data-action="new-domain">${icon("plus")}Add domain</button></div>` : ""}</div>
+      <div class="page-purpose">${icon("info", "icon-sm")}<span>Domains you send and receive mail for, with DNS, DMARC and verification state.</span></div>
+      ${domains.length ? `<div class="domains-layout"><div class="domain-register"><div class="table-wrap"><table class="table domain-table" aria-label="Domains"><thead><tr><th>Domain</th><th>Status</th><th>DNS</th><th>DMARC</th><th class="num">Mailboxes</th><th>Checked</th></tr></thead><tbody>${domains.map((domain) => {
+        const meta = domainStateMeta(domain);
+        const score = domainCheckScore(domain);
+        return `<tr class="domain-row${domain.id === selected?.id ? " is-selected" : ""}" data-domain-id="${esc(domain.id)}"><td><button class="domain-name" type="button" data-domain-select="${esc(domain.id)}">${esc(domain.domain)}</button><div class="domain-meta">${domain.isPrimary ? "Primary" : "Alias"} domain</div></td><td><span class="status ${meta.cls}"><span class="dot ${meta.cls}"></span>${meta.label}</span></td><td><span class="dns-score ${score.passed === score.total ? "good" : "warn"}"><span class="dot ${score.passed === score.total ? "good" : "warn"}"></span>${score.passed}/${score.total}</span></td><td><span class="mono muted">${esc(domain.dmarcPolicy || "none")}</span></td><td class="num">${Number(domain.mailboxCount || 0).toLocaleString()}</td><td><span class="signin">${domain.lastCheckedAt ? relativeTime(domain.lastCheckedAt) : "Not checked"}</span></td></tr>`;
+      }).join("")}</tbody></table></div><div class="table-foot"><span>${domains.length} domain${domains.length === 1 ? "" : "s"} · ${totalMailboxes.toLocaleString()} mailbox${totalMailboxes === 1 ? "" : "es"}</span><span class="pagination"><button class="pager-btn" type="button" aria-current="page">1</button></span></div></div>${selected ? domainDetailMarkup(selected) : ""}</div>` : `<div class="card card-pad"><div class="empty">${icon("globe")}<h3>No domains</h3><p>Add the domain your organization sends and receives mail on.</p><button class="btn primary" type="button" data-action="new-domain">${icon("plus")}Add domain</button></div></div>`}`;
+    $$("[data-domain-select]").forEach((button) => button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.domainId = button.dataset.domainSelect;
+      renderDomains();
+    }));
+    $$("[data-domain-id]").forEach((row) => row.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      state.domainId = row.dataset.domainId;
+      renderDomains();
+    }));
+    $$("[data-domain-copy]").forEach((button) => button.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(button.dataset.domainCopy); toast("DNS value copied"); } catch { showError(new Error("Could not copy the DNS value")); }
+    }));
+    $("[data-domain-check]")?.addEventListener("click", async (event) => { await verifyDomain(selected.id, event.currentTarget); });
+    $("[data-domain-manage]")?.addEventListener("click", () => { location.hash = "#/domains/" + encodeURIComponent(selected.id); });
+    $("[data-domain-check-all]")?.addEventListener("click", checkAllDomains);
   } catch (error) { viewError(error); }
+}
+
+async function verifyDomain(id, button) {
+  setBusy(button, true, "Checking DNS…");
+  try {
+    const result = await api(`domains/${encodeURIComponent(id)}/verify`, { method: "POST", body: {} });
+    if (result.ready) toast("Domain verified · mail authentication is complete");
+    else if (result.ok) toast("Ownership verified · " + (result.error || "DNS authentication is incomplete"), "error");
+    else toast(result.error || "DNS records are not complete", "error");
+    await renderDomains();
+  } catch (error) { showError(error); setBusy(button, false); }
+}
+
+async function checkAllDomains(event) {
+  if (!state.domains.length) return;
+  const button = event.currentTarget;
+  setBusy(button, true, "Checking…");
+  let failed = 0;
+  try {
+    for (const domain of state.domains) {
+      try { await api(`domains/${encodeURIComponent(domain.id)}/verify`, { method: "POST", body: {} }); } catch { failed += 1; }
+    }
+    toast(failed ? `DNS checked · ${failed} domain${failed === 1 ? "" : "s"} could not be verified` : "All domains checked", failed ? "error" : "success");
+    await renderDomains();
+  } catch (error) { showError(error); setBusy(button, false); }
+}
+
+function openDomainManageModal(domain) {
+  openModal({
+    title: domain.domain, subtitle: "DNS, DMARC and transport settings for this domain.", iconName: "globe", wide: true,
+    body: `<form id="domainManageForm"><div class="modal-tip">${icon("info", "icon-sm")}<span>Changing DKIM or MTA-STS settings can require new DNS records. Run a DNS check after saving.</span></div><div class="field-row"><label class="field"><span>DKIM selector</span><input data-domain-edit="dkimSelector" value="${esc(domain.dkimSelector || "a8m")}"><small class="muted">Used in ${esc(domain.dkimSelector || "a8m")}._domainkey.${esc(domain.domain)}.</small></label><label class="field"><span>DMARC policy</span><select data-domain-edit="dmarcPolicy">${["none", "quarantine", "reject"].map((value) => `<option value="${value}" ${domain.dmarcPolicy === value ? "selected" : ""}>${value}</option>`).join("")}</select></label></div><div class="field-row"><label class="field"><span>Catch-all address</span><input data-domain-edit="catchAll" type="email" value="${esc(domain.catchAll || "")}" placeholder="Optional"></label><label class="field"><span>MTA-STS mode</span><select data-domain-edit="mtaStsMode">${["none", "testing", "enforce"].map((value) => `<option value="${value}" ${(domain.mtaStsMode || "none") === value ? "selected" : ""}>${value}</option>`).join("")}</select></label></div><label class="field"><span>MTA-STS max age (seconds)</span><input data-domain-edit="mtaStsMaxAge" type="number" min="86400" max="31557600" value="${esc(domain.mtaStsMaxAge || 604800)}"><small class="muted">The HTTPS policy URL is ${esc(domain.mtaStsPolicyUrl || "generated after saving")}.</small></label></form>`,
+    footer: `<button class="btn secondary" type="button" data-domain-modal-check="${esc(domain.id)}">${icon("refresh")}Check DNS</button><span class="spacer"></span><button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" type="button" data-domain-modal-save="${esc(domain.id)}">Save domain</button>`
+  });
+  const layer = $(`[data-modal-layer="${modalStack[modalStack.length - 1].id}"]`);
+  layer?.querySelector("[data-domain-modal-save]")?.addEventListener("click", async (event) => {
+    const body = {};
+    layer.querySelectorAll("[data-domain-edit]").forEach((input) => {
+      body[input.dataset.domainEdit] = input.dataset.domainEdit === "mtaStsMaxAge" ? Number(input.value) : input.value.trim();
+    });
+    setBusy(event.currentTarget, true, "Saving…");
+    try { await api("domains/" + encodeURIComponent(domain.id), { method: "PATCH", body }); toast("Domain updated"); closeModal(); await renderDomains(); } catch (error) { showError(error); setBusy(event.currentTarget, false); }
+  });
+  layer?.querySelector("[data-domain-modal-check]")?.addEventListener("click", async (event) => { await verifyDomain(domain.id, event.currentTarget); });
 }
 
 async function loadDMARCSummary() {
@@ -2143,13 +2400,23 @@ function domainCard(domain) {
   return `<article class="entity-card domain-card" data-domain-id="${esc(domain.id)}"><div class="entity-head"><span class="entity-icon">${icon("globe")}</span><div class="entity-title"><b>${esc(domain.domain)}</b><small>${domain.isPrimary ? "Primary sending domain" : "Alternate domain"}</small></div>${badge(domain.status)}</div><div class="check-grid">${[["Verification", checks.verification ?? (domain.status === "verified" || domain.status === "manual")], ["MX", checks.mx], ["SPF", checks.spf], ["DKIM", checks.dkim], ["DMARC", checks.dmarc], ["MTA-STS", checks.mtaSts]].map(([label, ok]) => `<span class="check-pill ${ok ? "ok" : ""}">${icon(ok ? "check" : "x")}${esc(label)}</span>`).join("")}</div><div class="entity-meta"><span>DKIM: ${esc(domain.dkimSelector || "a8m")} · ${esc(authState)}</span><span class="spacer"></span>${icon("chevron-right")}</div></article>`;
 }
 
-function openNewDomainModal() {
+async function openNewDomainModal() {
+  let connectors = [];
+  try { connectors = (await api("domains/relay-connectors")).connectors || []; } catch { connectors = []; }
   openModal({
     title: "Add a mail domain",
-    subtitle: "Add DNS records after creating the domain, then run verification.",
-    body: `<form id="newDomainForm"><label class="field"><span>Domain</span><input data-domain-field="domain" placeholder="northwind.com" required></label><div class="field-row"><label class="field"><span>DKIM selector</span><input data-domain-field="dkimSelector" value="a8m"></label><label class="field"><span>Make primary</span><select data-domain-field="primary"><option value="false">No</option><option value="true">Yes</option></select></label></div></form>`,
+    subtitle: "Choose how the domain accepts mail, then publish the DNS records and verify it.",
+    iconName: "globe",
+    wide: true,
+    body: `<form id="newDomainForm"><div class="modal-tip">${icon("info", "icon-sm")}<span>Existing domains are authoritative by default. Internal relay forwards unknown recipients through a connector, or through Postfix directly when you keep the default.</span></div><section class="modal-section"><div class="modal-section-head"><h3>Domain identity</h3><span>Required</span></div><div class="modal-grid"><label class="modal-field"><span>Domain</span><input class="input" data-domain-field="domain" placeholder="northwind.com" required></label><label class="modal-field"><span>DKIM selector</span><input class="input" data-domain-field="dkimSelector" value="a8m"></label></div></section><section class="modal-section"><div class="modal-section-head"><h3>Mail routing</h3><span>Accepted domain</span></div><div class="modal-grid"><label class="modal-field"><span>Domain type</span><select class="select" data-domain-field="domainType"><option value="authoritative">Authoritative</option><option value="internal_relay">Internal relay</option></select></label><label class="modal-field"><span>Relay connector</span><select class="select" data-domain-field="relayConnectorId" id="newDomainRelay" disabled><option value="">Default · Postfix delivers internally</option>${connectors.map((connector) => `<option value="${esc(connector.id)}">${esc(connector.name)} · ${esc(connector.smartHost)}:${Number(connector.port || 0)}</option>`).join("")}</select></label></div><p class="muted" style="font-size:10.5px;margin:6px 0 0">Default hands unknown recipients to Postfix's normal outbound delivery. Choose a connector to send them through a smart host instead.</p><div class="modal-grid" style="margin-top:8px"><label class="modal-field"><span>Accept all subdomains</span><select class="select" data-domain-field="acceptSubdomains"><option value="false">No</option><option value="true">Yes</option></select></label><label class="modal-field"><span>Allow mail from this domain</span><select class="select" data-domain-field="allowOutbound"><option value="true">Yes</option><option value="false">No</option></select></label></div></section><section class="modal-section"><div class="modal-section-head"><h3>Primary</h3><span>Optional</span></div><label class="modal-field"><span>Make this the default domain</span><select class="select" data-domain-field="primary"><option value="false">No</option><option value="true">Yes</option></select></label></section></form>`,
     footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" data-modal-submit="newDomainForm">Add domain</button>`
   });
+  const layer = $(`[data-modal-layer="${modalStack[modalStack.length - 1].id}"]`);
+  const type = layer?.querySelector('[data-domain-field="domainType"]');
+  const relay = layer?.querySelector("#newDomainRelay");
+  const sync = () => { if (relay) relay.disabled = type?.value !== "internal_relay"; };
+  type?.addEventListener("change", sync);
+  sync();
 }
 
 async function openDomainDrawer(id) {
@@ -2189,7 +2456,9 @@ async function openDomainDrawer(id) {
 async function submitDomainForm() {
   const body = {};
   $$("[data-domain-field]").forEach((input) => {
-    body[input.dataset.domainField] = input.dataset.domainField === "primary" ? input.value === "true" : input.value.trim();
+    const field = input.dataset.domainField;
+    if (["primary", "acceptSubdomains", "allowOutbound"].includes(field)) body[field] = input.value === "true";
+    else body[field] = input.value.trim();
   });
   await api("domains", { method: "POST", body });
   toast("Domain added · add the DNS records to verify");
@@ -2203,9 +2472,34 @@ async function submitDomainForm() {
 async function renderRoles() {
   loading("Roles & access");
   try {
-    const data = await api("roles");
+    const canManageGrants = state.license?.multiTenant === true && can("tenant.access.manage");
+    const [data, grantData] = await Promise.all([
+      api("roles"),
+      canManageGrants ? api("tenant/grants").catch(() => ({ grants: [] })) : Promise.resolve({ grants: [] })
+    ]);
     const roles = data.roles || [];
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Roles &amp; access</h1><p>Delegate administration with granular, auditable permissions.</p></div>${can("roles.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-role">${icon("plus")}New role</button></div>` : ""}</div><div class="entity-grid">${roles.map(roleCard).join("")}</div><div class="card" style="margin-top:16px"><div class="card-head"><div><h2>Permission catalog</h2><p>Every delegated permission available in this organization.</p></div></div><div class="card-pad"><div class="permission-grid">${(state.catalog || []).map((permission) => `<div class="permission-check"><div><b>${esc(permission.label)}</b><small>${esc(permission.description)}</small></div></div>`).join("")}</div></div></div>`;
+    const grants = grantData.grants || [];
+    const grantRoles = roles.filter((role) => !role.implicit);
+    const grantRows = grants.map((grant) => `<tr>
+      <td><div class="mini-identity"><span><b>${esc(grant.name || "Administrator")}</b><small>${esc(grant.email)}</small></span></div></td>
+      <td>${esc(grant.fullAccess ? "Full organization administrator" : grant.roleName || `${grant.permissions?.length || 0} permissions`)}</td>
+      <td class="mono">${grant.expiresAt ? esc(formatDate(grant.expiresAt)) : "No expiry"}</td>
+      <td class="mono">${esc(formatDate(grant.createdAt))}</td>
+      <td class="num"><button class="btn small ghost" type="button" data-grant-revoke="${esc(grant.userId)}" data-grant-email="${esc(grant.email)}">Revoke</button></td>
+    </tr>`).join("");
+    const grantCard = canManageGrants ? `<div class="card" style="margin-top:16px">
+      <div class="card-head"><div><h2>Cross-organization access</h2><p>Let an administrator from another Alt8Mail organization manage this one, without changing their home-organization role.</p></div><span class="badge neutral">${grants.length} active</span></div>
+      <div class="card-pad">
+        <form id="tenantGrantForm" class="grant-form-grid" autocomplete="off">
+          <label class="field"><span>Administrator email</span><input class="input" id="tenantGrantEmail" type="email" placeholder="admin@partner.com" required><small class="field-hint">The person must already have an Alt8Mail account in another organization.</small></label>
+          <label class="field"><span>Role in this organization</span><select class="input" id="tenantGrantRole"><option value="full">Full organization administrator</option>${grantRoles.map((role) => `<option value="${esc(role.id)}">${esc(role.name)}</option>`).join("")}</select><small class="field-hint">Custom roles use only their granted permissions.</small></label>
+          <label class="field"><span>Expires <small class="muted">optional</small></span><input class="input" id="tenantGrantExpiry" type="date"><small class="field-hint">Leave blank for an ongoing grant.</small></label>
+          <div class="grant-form-action"><button class="btn primary" id="tenantGrantSubmit" type="submit">${icon("plus")}Grant access</button></div>
+        </form>
+        <div class="mini-table-wrap" style="margin-top:16px">${grants.length ? `<table class="table mini-table" aria-label="Cross-organization administrators"><thead><tr><th>Administrator</th><th>Role</th><th>Expires</th><th>Granted</th><th></th></tr></thead><tbody>${grantRows}</tbody></table>` : `<div class="empty-mini">No one from another organization can administer this one.</div>`}</div>
+      </div>
+    </div>` : "";
+    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Roles &amp; access</h1><p>Delegate administration with granular, auditable permissions.</p></div>${can("roles.manage") ? `<div class="view-actions"><button class="btn primary" data-action="new-role">${icon("plus")}New role</button></div>` : ""}</div><div class="entity-grid">${roles.map(roleCard).join("")}</div><div class="card" style="margin-top:16px"><div class="card-head"><div><h2>Permission catalog</h2><p>Every delegated permission available in this organization.</p></div></div><div class="card-pad"><div class="permission-grid">${(state.catalog || []).map((permission) => `<div class="permission-check"><div><b>${esc(permission.label)}</b><small>${esc(permission.description)}</small></div></div>`).join("")}</div></div></div>${grantCard}`;
     state.roles = roles;
     $$("[data-role-edit]").forEach((button) => button.addEventListener("click", () => roleModal(roles.find((role) => role.id === button.dataset.roleEdit))));
     $$("[data-role-assign]").forEach((button) => button.addEventListener("click", () => { state.assignmentUser = null; assignRoleModal(null, button.dataset.roleAssign); }));
@@ -2213,7 +2507,41 @@ async function renderRoles() {
       if (!(await confirmDialog("Delete role", "The role must have no assignments. This cannot be undone.", "Delete role", true))) return;
       try { await api("roles/" + encodeURIComponent(button.dataset.roleDelete), { method: "DELETE" }); toast("Role deleted"); renderRoles(); } catch (error) { showError(error); }
     }));
+    $("#tenantGrantForm")?.addEventListener("submit", submitTenantGrant);
+    $$("[data-grant-revoke]").forEach((button) => button.addEventListener("click", async () => {
+      const email = button.dataset.grantEmail || "this administrator";
+      if (!(await confirmDialog("Revoke cross-organization access", `${email} will immediately lose access to this organization. Active sessions recalculate on their next request.`, "Revoke access", true))) return;
+      try {
+        await api("tenant/grants/" + encodeURIComponent(button.dataset.grantRevoke), { method: "DELETE" });
+        toast("Cross-organization access revoked");
+        renderRoles();
+      } catch (error) { showError(error); }
+    }));
   } catch (error) { viewError(error); }
+}
+
+async function submitTenantGrant(event) {
+  event.preventDefault();
+  const button = $("#tenantGrantSubmit");
+  const email = $("#tenantGrantEmail").value.trim();
+  const roleId = $("#tenantGrantRole").value;
+  const expiry = $("#tenantGrantExpiry").value;
+  if (!email) { $("#tenantGrantEmail").focus(); return; }
+  const body = { email, roleId: roleId === "full" ? "" : roleId, fullAccess: roleId === "full" };
+  if (expiry) {
+    const date = new Date(expiry + "T23:59:59");
+    if (Number.isNaN(date.getTime())) { showError(new ApiError("Choose a valid expiry date", 400, "EXPIRY_INVALID")); return; }
+    body.expiresAt = date.toISOString();
+  }
+  setBusy(button, true, "Granting…");
+  try {
+    await api("tenant/grants", { method: "POST", body });
+    toast("Cross-organization access granted");
+    renderRoles();
+  } catch (error) {
+    showError(error);
+    setBusy(button, false);
+  }
 }
 
 function roleCard(role) {
@@ -2410,9 +2738,35 @@ async function renderPolicies() {
     const data = await api("policies");
     state.policy = data.policy;
     const policy = data.policy;
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Policies</h1><p>Organization-wide guardrails for authentication, mail, sharing and directory.</p></div><div class="view-actions"><span class="badge system">Enforced at sign-in where applicable</span></div></div><div class="policy-layout"><nav class="policy-nav"><button class="active" data-policy-tab="security">Security</button><button data-policy-tab="mail">Mail</button><button data-policy-tab="encryption">Message encryption</button><button data-policy-tab="sharing">Sharing</button><button data-policy-tab="office">Office</button><button data-policy-tab="files">Files</button><button data-policy-tab="directory">Directory</button><button data-policy-tab="dlp">Classification &amp; DLP</button><button data-policy-tab="features">Features</button><button data-policy-tab="branding">Branding</button></nav><div><form id="policyForm">${policySections(policy)}</form><div class="policy-save"><span>Changes apply to the whole organization. Sensitive changes are audited.</span><button class="btn secondary" type="button" data-action="run-retention" title="Save the retention policy first">Run retention</button><button class="btn secondary" type="button" data-action="reload-policies">Reset changes</button><button class="btn primary" type="button" data-action="save-policies">${icon("check")}Save policies</button></div></div></div>`;
+    const tabs = [
+      ["security", "Security", "shield"], ["mail", "Mail flow", "mail"], ["encryption", "Encryption", "key"],
+      ["sharing", "Sharing", "users"], ["office", "Office", "layers"], ["files", "Files", "drive"],
+      ["directory", "Directory", "tree"], ["dlp", "Classification & DLP", "alert"], ["features", "Features & MCP", "sliders"],
+      ["branding", "Branding", "grid"]
+    ];
+    const activeCount = Number(state.stats?.users?.active || 0).toLocaleString();
+    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Policies</h1><p>Tenant policy <span class="sep">·</span> ${esc(state.activeTenant.name)} <span class="sep">·</span> Tenant scope</p></div><div class="view-actions"><button class="btn ghost" type="button" data-effective-policy>${icon("shield")}View effective policy</button></div></div>
+      <div class="page-purpose">${icon("info", "icon-sm")}<span>Defaults that apply to everyone unless a group or role overrides them.</span></div>
+      <div class="policies-layout"><aside class="policy-nav"><nav class="policy-nav-list" aria-label="Policy sections">${tabs.map(([id, label, iconName]) => `<button class="policy-nav-btn" type="button" data-policy-tab="${id}" aria-current="${id === "security"}">${icon(iconName, "icon-sm")}${label}</button>`).join("")}</nav><p class="policy-nav-note">Policy changes require a reason and are written to the admin audit log.</p></aside>
+        <div class="policy-main"><div class="policy-scope"><span>Effective for <b>${activeCount} active users</b> · tenant policy</span><span class="scope-right">Every change is audited</span></div>
+          <form id="policyForm">${policySections(policy)}</form>
+          <div class="savebar"><span class="save-state" id="policySaveState"><span class="dot"></span>All changes saved</span><div class="save-actions"><button class="btn small secondary" type="button" data-action="run-retention" title="Save the retention policy first">Run retention</button><button class="btn small" type="button" data-action="reload-policies">Reset</button><button class="btn small primary" type="button" data-action="save-policies" id="policySaveButton" disabled>Save changes</button></div></div>
+        </div></div>`;
     bindPolicyForm();
+    $("[data-effective-policy]")?.addEventListener("click", showEffectivePolicy);
   } catch (error) { viewError(error); }
+}
+
+function showEffectivePolicy() {
+  const policy = state.policy || {};
+  const security = policy.security || {};
+  const mail = policy.mail || {};
+  const dlp = policy.dlp || {};
+  openModal({
+    title: "Effective tenant policy", subtitle: "This is what applies to the organization today.", iconName: "shield", wide: true,
+    body: `<div class="detail-list"><div class="detail-row"><span>MFA enforcement</span><b>${esc({ off: "Optional", admins: "Administrators", all: "All users" }[security.mfaEnforcement] || security.mfaEnforcement || "—")}</b></div><div class="detail-row"><span>Admin session timeout</span><b>${esc(security.sessionTimeoutMinutes || "—")} minutes${security.idleTimeoutMinutes ? ` · ${esc(security.idleTimeoutMinutes)} minute idle` : ""}</b></div><div class="detail-row"><span>Admin IP allowlist</span><b>${(security.allowedIPRanges || []).length ? esc(security.allowedIPRanges.join(", ")) : "Any network"}</b></div><div class="detail-row"><span>External forwarding</span><b>${mail.externalForwarding ? "Allowed" : "Blocked"}</b></div><div class="detail-row"><span>Mail retention</span><b>${Number(mail.retentionDays || 0) ? `${Number(mail.retentionDays)} days` : "Until user action"}</b></div><div class="detail-row"><span>Outbound DLP</span><b>${dlp.enabled === false ? "Disabled" : `Enabled · default ${esc(dlp.defaultClassification || "Internal")}`}</b></div></div>`,
+    footer: `<button class="btn primary" data-modal-close>Close</button>`
+  });
 }
 
 function toggleRow(label, description, key, checked, { disabled = false } = {}) {
@@ -2433,7 +2787,7 @@ function policySections(policy) {
   const encryption = policy.encryption || { mode: "disabled", protocol: "openpgp", allowUserImport: true, allowDelegatedDecrypt: false };
   const mcpTools = [["calendar_write", "Create calendar event"], ["tasks_write", "Create task"], ["labels_write", "Add label"], ["draft_send", "Send message"]];
   const mcpApproval = (tool) => mcp.toolApprovals?.[tool] || "inherit";
-  return `<section class="card policy-panel active" data-policy-panel="security">
+  const html = `<section class="card policy-panel active" data-policy-panel="security">
     <div class="policy-section"><h3>Password policy</h3><p>Applied to new users and password resets issued from this console.</p>
       <div class="setting-row"><div class="setting-copy"><b>Minimum length</b><small>Passwords shorter than this are rejected.</small></div><div class="setting-control"><div class="input-group"><input class="input" type="number" min="8" max="64" data-policy-input="security.passwordMinLength" value="${security.passwordMinLength}"><span class="muted">chars</span></div></div></div>
       ${toggleRow("Require uppercase", "At least one A–Z character.", "security.passwordRequiresUpper", security.passwordRequiresUpper)}
@@ -2563,6 +2917,15 @@ function policySections(policy) {
       <div class="field-row"><label class="field"><span>Support email</span><input type="email" data-policy-input="branding.supportEmail" value="${esc(branding.supportEmail || "")}" placeholder="support@company.com"></label><label class="field"><span>Login message</span><input data-policy-input="branding.loginMessage" value="${esc(branding.loginMessage || "")}" placeholder="A short message for users"></label></div>
     </div>
   </section>`;
+  return normalizePolicySections(html);
+}
+
+function normalizePolicySections(html) {
+  return html
+    .replace(/<div class="policy-section"><h3>([\s\S]*?)<\/h3><p>([\s\S]*?)<\/p>/g, '<div class="form-section"><div class="form-section-head"><h2>$1</h2><p>$2</p></div>')
+    .replace(/class="card policy-panel/g, 'class="policy-panel')
+    .replace(/class="setting-row"/g, 'class="setting"')
+    .replace(/class="policy-section"/g, 'class="form-section"');
 }
 
 function dlpClassifications() {
@@ -2601,14 +2964,24 @@ function dlpRuleMarkup(rule = {}) {
   </div>`;
 }
 
+function markPolicyDirty() {
+  const stateNode = $("#policySaveState");
+  const saveButton = $("#policySaveButton");
+  if (stateNode) stateNode.innerHTML = '<span class="dot warn"></span>Unsaved changes';
+  if (saveButton) saveButton.disabled = false;
+}
+
 function bindPolicyForm() {
   $$("[data-policy-tab]").forEach((button) => button.addEventListener("click", () => {
-    $$("[data-policy-tab]").forEach((tab) => tab.classList.toggle("active", tab === button));
+    $$("[data-policy-tab]").forEach((tab) => tab.setAttribute("aria-current", String(tab === button)));
     $$("[data-policy-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.policyPanel === button.dataset.policyTab));
   }));
   $$("[data-policy-toggle]").forEach((button) => button.addEventListener("click", () => {
     button.setAttribute("aria-checked", button.getAttribute("aria-checked") === "true" ? "false" : "true");
+    markPolicyDirty();
   }));
+  $("#policyForm")?.addEventListener("input", markPolicyDirty);
+  $("#policyForm")?.addEventListener("change", markPolicyDirty);
   $("#dlpAddRule")?.addEventListener("click", () => {
     $("#dlpRules")?.querySelector("[data-dlp-empty]")?.remove();
     $("#dlpRules")?.insertAdjacentHTML("beforeend", dlpRuleMarkup({}));
@@ -2879,12 +3252,13 @@ async function renderAI() {
       try { encryption = await api("encryption"); } catch { encryption = null; }
     }
     const enterpriseControls = enterprise ? `
-          <label class="field"><span>Monthly AI budget (USD) <small class="muted">0 = uncapped</small></span><input class="input" id="aiBudget" type="number" min="0" step="1" value="${((ai.monthlyBudgetCents || 0) / 100).toFixed(2)}"><small class="muted">Estimated from characters sent to and received from the provider. When the cap is reached, AI features return a budget message until the next month or until an administrator raises it.</small></label>
-          <div class="setting-row"><div class="setting-copy"><b>Auto-label triage results</b><small>Apply an <code>AI/…</code> label when confidence meets the threshold. Results below the threshold stay suggestions only.</small></div><div class="setting-control"><button class="switch" type="button" id="aiTriageAutoLabel" aria-checked="${ai.triageAutoLabel ? "true" : "false"}" aria-label="Auto-label triage results"></button></div></div>
-          <label class="field"><span>Auto-label confidence threshold</span><input class="input" id="aiTriageConfidence" type="number" min="0" max="1" step="0.05" value="${ai.triageMinConfidence ?? 0.8}"></label>
-          <div class="setting-row"><div class="setting-copy"><b>Turn obligations into tasks</b><small>When the obligations ledger extracts a promise or deadline above the model's confidence, create a linked task automatically.</small></div><div class="setting-control"><button class="switch" type="button" id="aiObligationsAutoTask" aria-checked="${ai.obligationsAutoTask ? "true" : "false"}" aria-label="Create tasks from obligations automatically"></button></div></div>` : "";
+          <div class="field"><span>Monthly AI budget (USD) <small class="muted">0 = uncapped</small></span><input class="input" id="aiBudget" type="number" min="0" step="1" value="${((ai.monthlyBudgetCents || 0) / 100).toFixed(2)}"><small class="muted">Estimated from characters sent to and received from the provider. When the cap is reached, AI features return a budget message until the next month or until an administrator raises it.</small></div>
+          <div class="setting"><div class="setting-copy"><b>Auto-label triage results</b><small>Apply an <code>AI/…</code> label when confidence meets the threshold. Results below the threshold stay suggestions only.</small></div><div class="setting-control"><button class="switch" type="button" id="aiTriageAutoLabel" aria-checked="${ai.triageAutoLabel ? "true" : "false"}" aria-label="Auto-label triage results"></button></div></div>
+          <div class="field"><span>Auto-label confidence threshold</span><input class="input" id="aiTriageConfidence" type="number" min="0" max="1" step="0.05" value="${ai.triageMinConfidence ?? 0.8}"></div>
+          <div class="setting"><div class="setting-copy"><b>Turn obligations into tasks</b><small>When the obligations ledger extracts a promise or deadline above the model's confidence, create a linked task automatically.</small></div><div class="setting-control"><button class="switch" type="button" id="aiObligationsAutoTask" aria-checked="${ai.obligationsAutoTask ? "true" : "false"}" aria-label="Create tasks from obligations automatically"></button></div></div>` : "";
     const enterprisePanels = enterprise ? `
-          <div class="card card-pad" style="margin-top:14px"><div class="card-head" style="padding:0 0 12px"><div><h2>Usage this month</h2><p>Estimated spend against the organization budget.</p></div><span class="badge ${usage?.budgetExhausted ? "warn" : "ok"}">${usage?.budgetExhausted ? "Budget reached" : "Within budget"}</span></div>
+          <div class="ai-aside-card">
+            <div class="ai-aside-head"><div><h2>Usage this month</h2><p>Estimated spend against the organization budget.</p></div><span class="badge ${usage?.budgetExhausted ? "warn" : "ok"}">${usage?.budgetExhausted ? "Budget reached" : "Within budget"}</span></div>
             <div class="detail-list">
               <div class="detail-row"><span>AI requests</span><b>${usage ? Number(usage.requests).toLocaleString() : "—"}</b></div>
               <div class="detail-row"><span>Estimated spend</span><b>${usage ? "$" + (usage.costMicros / 1000000).toFixed(4) : "—"}</b></div>
@@ -2892,17 +3266,17 @@ async function renderAI() {
               <div class="detail-row"><span>Month</span><b>${usage ? esc(usage.month) : "—"}</b></div>
             </div>
           </div>
-          <div class="card card-pad" style="margin-top:14px"><div class="card-head" style="padding:0 0 12px"><div><h2>Customer-managed encryption</h2><p>Envelope keys for tenant secrets and AI credentials.</p></div><span class="badge ${encryption?.unlocked ? "ok" : encryption?.enabled ? "warn" : "system"}">${encryption?.unlocked ? "Unlocked" : encryption?.enabled ? "Locked" : "Platform key"}</span></div>
+          <div class="ai-aside-card">
+            <div class="ai-aside-head"><div><h2>Customer-managed encryption</h2><p>Envelope keys for tenant secrets and AI credentials.</p></div><span class="badge ${encryption?.unlocked ? "ok" : encryption?.enabled ? "warn" : "system"}">${encryption?.unlocked ? "Unlocked" : encryption?.enabled ? "Locked" : "Platform key"}</span></div>
             <div class="detail-list">
               <div class="detail-row"><span>Active key version</span><b>${encryption?.activeVersion || "—"}</b></div>
               <div class="detail-row"><span>Versions</span><b>${(encryption?.versions || []).length}</b></div>
             </div>
-            <label class="field" style="margin-top:12px"><span>Customer key (base64, 32 bytes)</span><input class="input" id="byokKey" type="password" autocomplete="new-password" placeholder="Never stored by Alt8Mail"><small class="muted">${esc(encryption?.warning || "The key is used only to wrap the tenant data key. There is no vendor-key fallback.")}</small></label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-              ${!encryption?.enabled ? `<button class="btn secondary small" type="button" data-encryption-action="enable">Enable BYOK</button>` : `<button class="btn secondary small" type="button" data-encryption-action="unlock">Unlock</button><button class="btn secondary small" type="button" data-encryption-action="lock">Lock</button><button class="btn secondary small" type="button" data-encryption-action="rotate">Rotate data key</button>`}
-            </div>
+            <label class="field" style="margin-top:10px"><span>Customer key (base64, 32 bytes)</span><input class="input" id="byokKey" type="password" autocomplete="new-password" placeholder="Never stored by Alt8Mail"><small class="muted">${esc(encryption?.warning || "The key is used only to wrap the tenant data key. There is no vendor-key fallback.")}</small></label>
+            <div class="ai-aside-actions">${!encryption?.enabled ? `<button class="btn secondary small" type="button" data-encryption-action="enable">Enable BYOK</button>` : `<button class="btn secondary small" type="button" data-encryption-action="unlock">Unlock</button><button class="btn secondary small" type="button" data-encryption-action="lock">Lock</button><button class="btn secondary small" type="button" data-encryption-action="rotate">Rotate data key</button>`}</div>
           </div>` : `
-          <div class="card card-pad" style="margin-top:14px"><div class="card-head" style="padding:0 0 12px"><div><h2>Enterprise AI controls</h2><p>These AI capabilities are available in the Alt8Mail Enterprise release.</p></div><span class="badge warning">${icon("lock")}Enterprise</span></div>
+          <div class="ai-aside-card">
+            <div class="ai-aside-head"><div><h2>Enterprise AI controls</h2><p>These AI capabilities are available in the Alt8Mail Enterprise release.</p></div><span class="badge warning">${icon("lock")}Enterprise</span></div>
             <div class="detail-list">
               <div class="detail-row"><span>AI triage</span><b>Priority classification and feedback</b></div>
               <div class="detail-row"><span>AI obligations</span><b>Commitment extraction and automatic tasks</b></div>
@@ -2912,31 +3286,48 @@ async function renderAI() {
             </div>
             <a class="btn secondary small" href="#/enterprise-features" style="margin-top:12px">${icon("sparkles")}Explore enterprise AI features</a>
           </div>`;
+    const providerName = providers.find((provider) => provider.code === ai.provider)?.name || ai.provider || "Not configured";
     $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>AI assistant</h1><p>Let people use your organization's own AI provider inside compose and the reading pane.</p></div><div class="view-actions"><span class="badge ${ai.enabled ? "ok" : "system"}">${ai.enabled ? "Enabled" : "Disabled"}</span></div></div>
-      <div class="dashboard-grid">
-        <div class="card card-pad">
-          <div class="setting-row" style="padding-top:0"><div class="setting-copy"><b>Enable AI assistant</b><small>Adds compose generation, message summaries and translation to every mailbox in this organization.</small></div><div class="setting-control"><button class="switch" type="button" id="aiEnabledToggle" data-ai-toggle="enabled" aria-checked="${ai.enabled ? "true" : "false"}" aria-label="Enable AI assistant"></button></div></div>
-          <div class="field-row"><label class="field"><span>Provider</span><select class="input" id="aiProvider">${providers.map((provider) => `<option value="${esc(provider.code)}" ${ai.provider === provider.code ? "selected" : ""}>${esc(provider.name)}</option>`).join("")}</select></label><label class="field"><span>Model</span><input class="input" id="aiModel" value="${esc(ai.model || "")}" placeholder="gpt-4o-mini / claude-sonnet-5-5 / deepseek-chat"></label></div>
-          <label class="field"><span>API endpoint</span><input class="input" id="aiEndpoint" value="${esc(ai.endpoint || "")}" placeholder="https://api.openai.com/v1 or https://api.anthropic.com"><small class="muted">OpenAI-compatible endpoints are accepted for OpenAI, DeepSeek, Azure gateways and self-hosted models. Claude uses the Anthropic Messages API.</small></label>
-          <label class="field"><span>API key ${ai.hasKey ? '<small class="muted">— a key is configured; leave blank to keep it</small>' : ""}</span><input class="input" id="aiKey" type="password" autocomplete="new-password" placeholder="${ai.hasKey ? "••••••••••••••••" : "sk-..."}"><small class="muted">Keys are encrypted with AES-GCM before they reach PostgreSQL and are never returned to the browser.</small></label>
-          <div class="field-row"><label class="field"><span>Max tokens</span><input class="input" id="aiMaxTokens" type="number" min="64" max="8192" value="${ai.maxTokens || 1024}"></label><label class="field"><span>Temperature</span><input class="input" id="aiTemperature" type="number" min="0" max="2" step="0.05" value="${ai.temperature ?? 0.7}"></label><label class="field"><span>Timeout (seconds)</span><input class="input" id="aiTimeout" type="number" min="5" max="120" value="${ai.timeoutSeconds || 30}"></label></div>
-          ${enterpriseControls}
-          <label class="field"><span>Organization system prompt <small class="muted">optional</small></span><textarea class="input" id="aiSystemPrompt" rows="3" placeholder="Writing rules, tone and compliance guidance for every AI request.">${esc(ai.systemPrompt || "")}</textarea></label>
-          <div class="policy-save" style="margin-top:18px"><span>AI requests leave Alt8Mail for the endpoint you configure. The provider's data policy applies.</span><button class="btn secondary" type="button" data-action="test-ai">${icon("sparkles")}Save &amp; test</button><button class="btn primary" type="button" data-action="save-ai">${icon("check")}Save AI settings</button></div>
+      <div class="page-purpose">${icon("info", "icon-sm")}<span>AI requests are sent only to the provider you configure. Alt8Mail does not use a shared vendor key.</span></div>
+      <div class="ai-layout">
+        <div class="ai-main">
+          <div class="ai-scope"><span class="status ${ai.enabled ? "good" : "neutral"}"><span class="dot ${ai.enabled ? "good" : "neutral"}"></span>${ai.enabled ? "Assistant enabled" : "Assistant disabled"}</span><span>${esc(providerName)}${ai.model ? ` · ${esc(ai.model)}` : ""}</span><span class="spacer"></span><span class="ai-scope-note">${ai.hasKey ? "Credential sealed" : "No credential saved"}</span></div>
+          <section class="form-section">
+            <div class="form-section-head"><h2>Provider &amp; credentials</h2><p>Choose where requests go and how Alt8Mail authenticates.</p></div>
+            <div class="setting"><div class="setting-copy"><b>Enable AI assistant</b><small>Adds compose generation, message summaries and translation to every mailbox in this organization.</small></div><div class="setting-control"><button class="switch" type="button" id="aiEnabledToggle" data-ai-toggle="enabled" aria-checked="${ai.enabled ? "true" : "false"}" aria-label="Enable AI assistant"></button></div></div>
+            <div class="field-row"><label class="field"><span>Provider</span><select class="input" id="aiProvider">${providers.map((provider) => `<option value="${esc(provider.code)}" ${ai.provider === provider.code ? "selected" : ""}>${esc(provider.name)}</option>`).join("")}</select></label><label class="field"><span>Model</span><input class="input" id="aiModel" value="${esc(ai.model || "")}" placeholder="gpt-4o-mini / claude-sonnet-5-5 / deepseek-chat"></label></div>
+            <label class="field"><span>API endpoint</span><input class="input" id="aiEndpoint" value="${esc(ai.endpoint || "")}" placeholder="https://api.openai.com/v1 or https://api.anthropic.com"><small class="muted">OpenAI-compatible endpoints are accepted for OpenAI, DeepSeek, Azure gateways and self-hosted models. Claude uses the Anthropic Messages API.</small></label>
+            <label class="field"><span>API key ${ai.hasKey ? '<small class="muted">— a key is configured; leave blank to keep it</small>' : ""}</span><input class="input" id="aiKey" type="password" autocomplete="new-password" placeholder="${ai.hasKey ? "••••••••••••••••" : "sk-..."}"><small class="muted">Keys are encrypted with AES-GCM and are never returned to the browser.</small></label>
+            <div class="field-row" style="margin-top:4px"><label class="field"><span>Max tokens</span><input class="input" id="aiMaxTokens" type="number" min="64" max="8192" value="${ai.maxTokens || 1024}"></label><label class="field"><span>Temperature</span><input class="input" id="aiTemperature" type="number" min="0" max="2" step="0.05" value="${ai.temperature ?? 0.7}"></label><label class="field"><span>Timeout (seconds)</span><input class="input" id="aiTimeout" type="number" min="5" max="120" value="${ai.timeoutSeconds || 30}"></label></div>
+          </section>
+          <section class="form-section">
+            <div class="form-section-head"><h2>Guardrails</h2><p>Provider budget, triage and obligation behavior for this organization.</p></div>
+            ${enterpriseControls || `<div class="empty-mini">Budget, triage automation and obligation tasks are available with an Enterprise license.</div>`}
+          </section>
+          <section class="form-section">
+            <div class="form-section-head"><h2>Organization instructions</h2><p>Writing rules, tone and compliance guidance sent with every request.</p></div>
+            <label class="field"><span>System prompt <small class="muted">optional</small></span><textarea class="input" id="aiSystemPrompt" rows="4" placeholder="Writing rules, tone and compliance guidance for every AI request.">${esc(ai.systemPrompt || "")}</textarea></label>
+          </section>
+          <div class="savebar"><span class="save-state"><span class="dot"></span>AI requests leave Alt8Mail for the endpoint you configure.</span><div class="save-actions"><button class="btn small secondary" type="button" data-action="test-ai">${icon("sparkles")}Save &amp; test</button><button class="btn small primary" type="button" data-action="save-ai">${icon("check")}Save AI settings</button></div></div>
           <div id="aiTestResult" class="form-error" style="margin-top:12px" hidden></div>
         </div>
-        <div>
-          <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>What users get</h2><p>Every capability respects the workspace language and the organization's provider.</p></div></div>
-            <div class="detail-list">
-              <div class="detail-row"><span>Compose assistant</span><b>8 styles · 3 lengths · creativity control</b></div>
-              <div class="detail-row"><span>Languages</span><b>36 languages, including cross-language drafting</b></div>
-              <div class="detail-row"><span>Reading pane</span><b>Summaries and translation in one click</b></div>
-              <div class="detail-row"><span>Data path</span><b>Tenant-scoped · no shared provider key</b></div>
-            </div>
+        <aside class="ai-aside">
+          <div class="ai-aside-card">
+            <div class="ai-aside-head"><div><h2>Workspace capability</h2><p>What members can use when the assistant is on.</p></div><span class="badge ${ai.enabled ? "active" : "neutral"}">${ai.enabled ? "Live" : "Off"}</span></div>
+            <ul class="ai-capability-list">
+              <li><span class="ai-capability-icon">${icon("mail")}</span><span><b>Compose assistant</b><small>8 styles · 3 lengths · creativity control</small></span></li>
+              <li><span class="ai-capability-icon">${icon("globe")}</span><span><b>Languages</b><small>36 languages, including cross-language drafting</small></span></li>
+              <li><span class="ai-capability-icon">${icon("list")}</span><span><b>Reading pane</b><small>Summaries and translation in one click</small></span></li>
+              <li><span class="ai-capability-icon">${icon("shield")}</span><span><b>Data path</b><small>Tenant-scoped · no shared provider key</small></span></li>
+            </ul>
           </div>
           ${enterprisePanels}
-          <div class="card card-pad" style="margin-top:14px"><div class="card-head" style="padding:0 0 12px"><div><h2>Security notes</h2><p>Before enabling this in production.</p></div></div><div class="detail-list"><div class="detail-row"><span>Endpoint allowlist</span><b>HTTPS recommended</b></div><div class="detail-row"><span>API key storage</span><b>AES-GCM sealed</b></div><div class="detail-row"><span>Request retention</span><b>Cached summaries stay tenant-scoped</b></div></div><p class="muted" style="font-size:11px;margin:12px 0 0">Use a dedicated provider key with a spending cap. AI output is untrusted text and is rendered as plain text in the webmail.</p></div>
-        </div>
+          <div class="ai-aside-card">
+            <div class="ai-aside-head"><div><h2>Security notes</h2><p>Before enabling this in production.</p></div></div>
+            <div class="detail-list"><div class="detail-row"><span>Endpoint allowlist</span><b>HTTPS recommended</b></div><div class="detail-row"><span>API key storage</span><b>AES-GCM sealed</b></div><div class="detail-row"><span>Request retention</span><b>Cached summaries stay tenant-scoped</b></div></div>
+            <p class="muted" style="font-size:10.5px;margin:10px 0 0">Use a dedicated provider key with a spending cap. AI output is untrusted text and is rendered as plain text in webmail.</p>
+          </div>
+        </aside>
       </div>`;
     ["aiEnabledToggle", "aiTriageAutoLabel", "aiObligationsAutoTask"].forEach((id) => {
       $(`#${id}`)?.addEventListener("click", (event) => {
@@ -3107,7 +3498,7 @@ async function renderAudit() {
   } catch (error) { viewError(error); }
 }
 function auditRow(entry) {
-  return `<tr><td class="audit-time">${formatDate(entry.createdAt, { time: true })}</td><td>${esc(entry.actor || "System")}</td><td><span class="audit-action">${esc(entry.action)}</span></td><td>${esc(window.A8M_I18N?.tp(entry.target || "—") || entry.target || "—")}</td><td class="audit-detail" title="${esc(entry.detail)}">${esc(window.A8M_I18N?.tp(entry.detail || "—") || entry.detail || "—")}</td><td class="cell-sub">${esc(entry.ip || "—")}</td></tr>`;
+  return `<tr><td class="audit-time">${formatDate(entry.createdAt, { time: true })}</td><td>${esc(entry.actor || "System")}</td><td><span class="audit-action">${esc(entry.action)}</span></td><td>${esc(window.A8M_I18N?.tp(entry.target || "—") || entry.target || "—")}</td><td class="audit-detail" title="${esc(entry.detail)}">${esc(window.A8M_I18N?.tp(entry.detail || "—") || entry.detail || "—")}</td><td class="cell-sub">${esc(entry.ip || "—")}${entry.location?.label ? `<span class="audit-location">${esc(entry.location.label)}</span>` : ""}</td></tr>`;
 }
 
 /* ------------------------------------------------------------
@@ -3467,7 +3858,11 @@ const VIEW_FEATURES = {
   mcp: "mcp_governance",
   identity: "sso",
   "support-ops": "support_ops",
-  backup: "backup_restore"
+  "remote-domains": "remote_domains",
+  "mail-flow": "mail_flow",
+  connectors: "connectors",
+  rules: "transport_rules",
+  "ai-governance": "ai_governance"
 };
 
 function enterpriseFeatureForView(view) {
@@ -3505,36 +3900,46 @@ function enterprisePreviewSkeleton(view) {
 }
 
 function renderEnterprisePreview(view, featureKey) {
-  const feature = featureKey
-    ? (Array.isArray(state.license?.featureCatalog) ? state.license.featureCatalog : []).find((item) => item.key === featureKey) || { key: featureKey, label: enterpriseViewTitles[view] || "Enterprise feature", description: "This capability is part of Alt8Mail Enterprise." }
-    : enterpriseFeatureForView(view);
-  const title = enterpriseViewTitles[view] || feature.label || "Enterprise feature";
-  const portal = String(state.license?.portalUrl || "").replace(/\/$/, "");
-  const actions = portal
-    ? `<a class="btn primary" href="${esc(portal)}/trial" target="_blank" rel="noopener noreferrer">${icon("sparkles")}Start a free trial</a><a class="btn secondary" href="${esc(portal)}/pricing" target="_blank" rel="noopener noreferrer">${icon("external")}Compare plans</a>`
-    : `<span class="badge neutral">${icon("info")}Licensing portal not configured</span>`;
-  $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>${esc(title)}</h1><p>${esc(feature.description || "Preview this capability in Alt8Mail Enterprise.")}</p></div><div class="view-actions"><span class="badge warning">${icon("lock")}Enterprise</span></div></div>
-    <div class="card card-pad enterprise-preview">
-      <div class="preview-banner"><span class="entity-icon">${icon("sparkles")}</span><div><b>This is a preview of ${esc(title)}</b><p>The community edition keeps unlimited users, core mail, webmail and administration. ${esc(title)} runs in the enterprise release with a valid licence.</p></div></div>
-      <div class="preview-body" aria-hidden="true">${enterprisePreviewSkeleton(view)}</div>
-      <div class="preview-cta"><div><b>Unlock ${esc(title)} and every paid capability</b><p>Start a trial or compare the exact entitlements. Your community mailboxes stay in place.</p></div><div class="preview-cta-actions">${actions}</div></div>
-    </div>`;
+  renderEnterpriseShowcase(view, featureKey);
+}
+
+function renderSeatRequired() {
+  const self = state.admin || {};
+  const profile = self.id ? `#/users/${encodeURIComponent(self.id)}` : "#/users";
+  $("#viewRoot").innerHTML = `<div class="view-head"><div><div class="eyebrow">License</div><h1 class="page-title">License seat required</h1><p class="page-sub">Your account is licensed but does not hold a seat.</p></div></div>
+    <div class="card card-pad" style="max-width:720px"><div class="empty" style="padding:22px 8px"><span class="entity-icon">${icon("lock")}</span><h3>This capability needs a license seat</h3><p>The license includes this capability, but seat assignment controls who can use paid features. Ask an administrator with user-management permission to assign you a seat, or sign in with an owner, postmaster, administrator or admin mailbox.</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px"><a class="btn primary" href="${esc(profile)}">${icon("user")}Open my user page</a><a class="btn secondary" href="#/overview">${icon("grid")}Back to overview</a></div></div></div>`;
 }
 
 function renderEnterpriseFeaturePreview(featureKey) {
+  if (featureKey === "saml") state.identityTab = "saml";
+  else if (featureKey === "sso") state.identityTab = "oidc";
   const management = ENTERPRISE_MANAGEMENT[featureKey];
   // The AI assistant page is a community surface, but the paid AI features
   // still use its provider preview card in the enterprise catalog.
-  const view = management && (paidViews.has(management.view) || management.view === "ai") ? management.view : "generic";
+  const view = management && (paidViews.has(management.view) || management.view === "ai" || ENTERPRISE_SHOWCASE[management.view]) ? management.view : "generic";
   renderEnterprisePreview(view, featureKey);
 }
 
 const ENTERPRISE_GROUPS = [
   { label: "Identity & access", features: ["sso", "saml", "scim", "byok", "mcp_governance"] },
   { label: "Collaboration & productivity", features: ["shared_inbox", "shared_drafts", "team_templates", "template_gallery", "automation", "booking_pages", "mail_merge", "campaign_tracking"] },
-  { label: "AI & intelligence", features: ["ai_triage", "ai_search", "ai_meeting_prep", "ai_obligations", "ai_policy_assist", "ai_budget", "office_ai"] },
+  { label: "Mail flow & routing", features: ["transport_rules", "connectors", "remote_domains", "mail_flow"] },
+  { label: "AI & intelligence", features: ["ai_triage", "ai_search", "ai_meeting_prep", "ai_obligations", "ai_policy_assist", "ai_budget", "ai_governance", "office_ai"] },
   { label: "Governance & operations", features: ["dlp_advanced", "ediscovery", "file_governance", "deliverability", "audit_export", "analytics", "crm_sync", "support_ops", "security_awareness", "migration", "white_label"] }
 ];
+
+const ENTERPRISE_FEATURE_ICONS = {
+  sso: "shield", saml: "shield", scim: "refresh", mcp_governance: "plug", byok: "key",
+  shared_inbox: "inbox", shared_drafts: "mail", team_templates: "layers", automation: "sliders",
+  booking_pages: "calendar", mail_merge: "send", campaign_tracking: "chart",
+  ai_triage: "sparkles", ai_search: "search", ai_meeting_prep: "clock", ai_obligations: "list",
+  ai_policy_assist: "shield", ai_budget: "chart", office_ai: "sparkles",
+  dlp_advanced: "shield", ediscovery: "search", file_governance: "drive", deliverability: "globe",
+  audit_export: "send", analytics: "chart", crm_sync: "users", support_ops: "info",
+  migration: "refresh", white_label: "sparkles", security_awareness: "alert",
+  transport_rules: "shield", connectors: "plug", remote_domains: "globe", mail_flow: "sliders", ai_governance: "shield",
+  recipient_scheduling: "clock", mail_followups: "mail"
+};
 
 const ENTERPRISE_MANAGEMENT = {
   shared_inbox: { view: "team-inboxes", label: "Team inboxes" },
@@ -3557,8 +3962,15 @@ const ENTERPRISE_MANAGEMENT = {
   white_label: { view: "policies", label: "Branding" },
   sso: { view: "identity", tab: "oidc", label: "OIDC settings" },
   saml: { view: "identity", tab: "saml", label: "SAML settings" },
-  backup_restore: { view: "backup", label: "Backups & restore" },
-  analytics: { view: "analytics", label: "Usage analytics" },
+  transport_rules: { view: "rules", label: "Transport rules" },
+  connectors: { view: "connectors", label: "Connectors" },
+  remote_domains: { view: "remote-domains", label: "Remote domains" },
+  mail_flow: { view: "mail-flow", label: "Mail flow" },
+  ai_governance: { view: "ai-governance", label: "AI governance" },
+  analytics: { view: "analytics", label: "Alt8Mail Lens" },
+  analytics_compliance: { view: "analytics", tab: "compliance", label: "Lens compliance pack" },
+  analytics_benchmarks: { view: "analytics", tab: "reports", label: "Lens benchmarks" },
+  analytics_warehouse: { view: "analytics", tab: "reports", label: "Lens warehouse" },
   crm_sync: { view: "crm", label: "CRM sync" },
   support_ops: { view: "support-ops", label: "Support operations" },
   mcp_governance: { view: "mcp", label: "MCP governance" },
@@ -3589,23 +4001,65 @@ function enterpriseFeatureCard(item) {
     ? directPreview
       ? `<button class="btn btn-secondary btn-sm" type="button" data-feature-preview="${esc(item.feature)}">${icon("sliders")}Preview ${esc(management.label)}</button>`
       : `<a class="btn btn-secondary btn-sm" href="${href}">${icon("sliders")}${community ? "Preview" : "Open"} ${esc(management.label)}</a>`
-    : `<span class="badge warning">${icon("alert")}No management screen</span>`;
+    : community
+      ? `<button class="btn btn-secondary btn-sm" type="button" data-feature-preview="${esc(item.feature)}">${icon("sparkles")}Preview capability</button>`
+      : `<span class="badge warning">${icon("alert")}No management screen</span>`;
   const plan = community
     ? `<span class="badge warning">${icon("lock")}Enterprise</span>`
     : entitled
-      ? `<span class="badge active">${icon("check")}In plan</span>`
-      : `<span class="badge neutral">Not in plan</span>${state.license?.portalUrl ? ` <a class="btn btn-ghost btn-sm" href="${esc(state.license.portalUrl)}/pricing" target="_blank" rel="noopener noreferrer">View plans</a>` : ""}`;
+      ? `<span class="badge active">${icon("check")}In edition</span>`
+      : `<span class="badge neutral">Not in edition</span>${state.license?.portalUrl ? ` <a class="btn btn-ghost btn-sm" href="${esc(state.license.portalUrl)}/pricing" target="_blank" rel="noopener noreferrer">View editions</a>` : ""}`;
   return `<article class="entity-card enterprise-feature-card" data-enterprise-feature="${esc(item.feature)}">
-    <div class="entity-head"><span class="entity-icon">${icon(management ? "sliders" : "sparkles")}</span><div class="entity-title"><b>${esc(item.label || item.feature)}</b><small>${esc(item.description || "")}</small></div>${plan}</div>
+    <div class="entity-head"><span class="entity-icon">${icon(ENTERPRISE_FEATURE_ICONS[item.feature] || (management ? "sliders" : "sparkles"))}</span><div class="entity-title"><b>${esc(item.label || item.feature)}</b><small>${esc(item.description || "")}</small></div>${plan}</div>
     <div class="entity-meta"><span>${esc(community ? "Enterprise preview" : management ? "Admin console" : "Not exposed")}</span><span class="spacer"></span>${manage}</div>
   </article>`;
 }
 
+const ENTERPRISE_FALLBACK_CATALOG = [
+  { key: "sso", label: "Single sign-on", description: "OIDC and SAML sign-in for webmail and the admin console.", group: "Identity & access" },
+  { key: "saml", label: "SAML 2.0", description: "Connect an enterprise identity provider without a password sync.", group: "Identity & access" },
+  { key: "scim", label: "SCIM provisioning", description: "Create, update and disable accounts from your directory.", group: "Identity & access" },
+  { key: "mcp_governance", label: "MCP governance", description: "Scoped, auditable access for AI tools and MCP clients.", group: "Identity & access" },
+  { key: "byok", label: "Customer-managed keys", description: "Bring your own encryption keys for paid AI providers.", group: "Identity & access" },
+  { key: "transport_rules", label: "Transport rules", description: "Ordered mail-flow rules with match conditions and audited actions.", group: "Mail flow & routing" },
+  { key: "connectors", label: "Connectors", description: "Validated inbound and outbound routes to another mail system.", group: "Mail flow & routing" },
+  { key: "remote_domains", label: "Remote domains", description: "Reply, report and formatting policy for external domains.", group: "Mail flow & routing" },
+  { key: "mail_flow", label: "Mail flow settings", description: "Organization addressing, SMTP AUTH, reply-all protection and message recall.", group: "Mail flow & routing" },
+  { key: "shared_inbox", label: "Team inboxes", description: "Shared addresses with assignment, notes and a team history.", group: "Collaboration" },
+  { key: "shared_drafts", label: "Shared drafts", description: "Draft together without forwarding the message around.", group: "Collaboration" },
+  { key: "team_templates", label: "Team templates", description: "Approved replies kept in one searchable place.", group: "Collaboration" },
+  { key: "automation", label: "Automation", description: "Rules that move, tag and assign mail across a team.", group: "Collaboration" },
+  { key: "booking_pages", label: "Booking pages", description: "Share availability without sending calendar links by hand.", group: "Collaboration" },
+  { key: "mail_merge", label: "Mail merge", description: "Personalized sends from a CSV with a controlled sender.", group: "Collaboration" },
+  { key: "campaign_tracking", label: "Campaign tracking", description: "See opens and replies without leaving the console.", group: "Collaboration" },
+  { key: "ai_triage", label: "AI triage", description: "Sort and label incoming mail with an organizational policy.", group: "AI & intelligence" },
+  { key: "ai_search", label: "AI search", description: "Ask questions across a mailbox with citations.", group: "AI & intelligence" },
+  { key: "ai_meeting_prep", label: "Meeting prep", description: "Briefs assembled from mail, calendar and files.", group: "AI & intelligence" },
+  { key: "ai_obligations", label: "Obligation tracking", description: "Find promises and deadlines buried in threads.", group: "AI & intelligence" },
+  { key: "ai_policy_assist", label: "AI policy assist", description: "Explain and draft policy with your own guidance.", group: "AI & intelligence" },
+  { key: "ai_budget", label: "AI budget", description: "Set provider, model and monthly spend limits.", group: "AI & intelligence" },
+  { key: "ai_governance", label: "AI governance", description: "Routing, guardrails, privacy, prompt governance and AI audit.", group: "AI & intelligence" },
+  { key: "office_ai", label: "Office AI", description: "Writing help inside documents and spreadsheets.", group: "AI & intelligence" },
+  { key: "dlp_advanced", label: "Advanced DLP", description: "Content rules with exceptions, holds and review.", group: "Governance & operations" },
+  { key: "ediscovery", label: "eDiscovery", description: "Search, hold and export mail for legal matters.", group: "Governance & operations" },
+  { key: "file_governance", label: "File governance", description: "Retention and legal hold for shared files.", group: "Governance & operations" },
+  { key: "deliverability", label: "Deliverability & DMARC", description: "Authentication posture and source-level reporting.", group: "Governance & operations" },
+  { key: "audit_export", label: "SIEM & exports", description: "Stream signed audit events to your security stack.", group: "Governance & operations" },
+  { key: "analytics", label: "Alt8Mail Lens", description: "Security, deliverability, cost and compliance analytics with drill-through.", group: "Governance & operations" },
+  { key: "analytics_compliance", label: "Lens compliance pack", description: "Coverage, legal-hold posture and signed evidence packs.", group: "Governance & operations" },
+  { key: "analytics_benchmarks", label: "Lens benchmarks", description: "Opt-in k-anonymised cohort benchmarks.", group: "Governance & operations" },
+  { key: "analytics_warehouse", label: "Lens warehouse", description: "Signed digests, CSV/JSON exports and scoped API keys.", group: "Governance & operations" },
+  { key: "crm_sync", label: "CRM sync", description: "Sender context from HubSpot, Salesforce, Zoho or Pipedrive.", group: "Governance & operations" },
+  { key: "support_ops", label: "Support operations", description: "Redacted support bundles and optional telemetry.", group: "Governance & operations" },
+  { key: "migration", label: "Mail migration", description: "IMAP batch migration with reconciliation reports.", group: "Governance & operations" },
+  { key: "white_label", label: "White label", description: "Your logo, colors, hosts and support links in webmail.", group: "Governance & operations" }
+];
+
 async function renderEnterpriseFeatures() {
   loading("Enterprise features");
-  if (!state.enterprise && !state.enterprisePrompts) { renderEnterpriseRequired("enterprise-features"); return; }
   const community = !state.enterprise;
-  const catalog = Array.isArray(state.license?.featureCatalog) ? state.license.featureCatalog : [];
+  const liveCatalog = Array.isArray(state.license?.featureCatalog) ? state.license.featureCatalog : [];
+  const catalog = liveCatalog.length ? liveCatalog : ENTERPRISE_FALLBACK_CATALOG;
   const descriptors = new Map();
   for (const item of state.paidUI || []) {
     if (item?.feature && !descriptors.has(item.feature)) descriptors.set(item.feature, item);
@@ -3621,27 +4075,33 @@ async function renderEnterpriseFeatures() {
   const adminSurfaces = catalog.filter((feature) => ENTERPRISE_MANAGEMENT[feature.key]).length;
   const uncovered = catalog.filter((feature) => !ENTERPRISE_MANAGEMENT[feature.key]).length;
   const groupLabel = (value) => String(value || "Other").split(/[-_]/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-  const cards = Array.from(groups.entries()).map(([group, features]) => `<section class="mini-section" style="margin-top:18px"><h3>${esc(groupLabel(group))}</h3><div class="entity-grid">${features.map((feature) => enterpriseFeatureCard({ ...(descriptors.get(feature.key) || {}), ...feature, feature: feature.key })).join("")}</div></section>`).join("");
-  const portal = String(state.license?.portalUrl || "").replace(/\/$/, "");
-  const communityActions = community
-    ? `<a class="btn primary" href="${portal ? `${esc(portal)}/trial` : "#/enterprise-features"}" ${portal ? `target="_blank" rel="noopener noreferrer"` : `aria-disabled="true"`}>${icon("sparkles")}Start a free trial</a><a class="btn secondary" href="${portal ? `${esc(portal)}/pricing` : "#/enterprise-features"}" ${portal ? `target="_blank" rel="noopener noreferrer"` : `aria-disabled="true"`}>${icon("external")}Compare plans</a>`
-    : `<input class="input" id="enterpriseFeatureSearch" type="search" placeholder="Search features" aria-label="Search enterprise features">`;
+  const cards = Array.from(groups.entries()).map(([group, features]) => `<section class="mini-section enterprise-catalog-group"><h3>${esc(groupLabel(group))}<span>${features.length} capabilit${features.length === 1 ? "y" : "ies"}</span></h3><div class="entity-grid">${features.map((feature) => enterpriseFeatureCard({ ...(descriptors.get(feature.key) || {}), ...feature, feature: feature.key })).join("")}</div></section>`).join("");
+  const communityActions = community ? enterpriseShowcaseActions() : "";
   const communityBanner = community
-    ? `<div class="notice tone-info" style="margin-bottom:16px">${icon("lock")}<div><strong>Enterprise preview</strong><p>The community edition keeps unlimited users, core mail and administration. Open any card to preview the paid screen; the forms are illustrative until the enterprise release and a licence are installed.</p></div></div>`
+    ? `<div class="enterprise-catalog-note">${icon("info")}<div><strong>These pages are previews, not dead ends.</strong><p>Open any capability for a short brief, a sample of the admin screen and the one thing most teams get wrong in the first week. Your community mail, users and domains keep working exactly as they do now.</p></div></div>`
     : "";
-  $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Enterprise features</h1><p>${community ? "Explore every paid capability with a live preview of its administration screen." : "Every capability in the paid catalog, whether this license includes it, and where it is managed."}</p></div><div class="view-actions">${community ? communityActions : ""}</div></div>
+  $("#viewRoot").innerHTML = `<section class="enterprise-catalog-hero">
+      <div class="enterprise-catalog-copy">
+        <span class="showcase-eyebrow">${icon("sparkles")}Alt8Mail Enterprise<span class="showcase-eyebrow-tag">Capability catalog</span></span>
+        <h1>Enterprise features</h1>
+        <p>${community ? "Every paid capability in this release, with a proper look at what it changes for the team who uses it. Start with the work you want to remove, not the longest feature list." : "Every capability in the paid catalog, whether this license includes it, and where it is managed."}</p>
+        <div class="showcase-actions">${communityActions}</div>
+      </div>
+      <div class="enterprise-catalog-side"><span>${icon("lock")}Community edition</span><b>${total}</b><p>Enterprise capabilities catalogued in this release. Core mail, webmail and administration stay unlimited.</p></div>
+    </section>
     ${communityBanner}
-    <div class="stat-grid">
+    <div class="stat-grid enterprise-catalog-stats">
       <div class="stat-card"><span class="stat-label">${icon("sparkles")}Catalog</span><span class="stat-value">${total}</span><span class="stat-meta">Paid capabilities in this release</span></div>
       ${community
         ? `<div class="stat-card"><span class="stat-label">${icon("lock")}Enterprise</span><span class="stat-value">${total}</span><span class="stat-meta">Unlock with a licence or trial</span></div>`
-        : `<div class="stat-card"><span class="stat-label">${icon("check")}In license</span><span class="stat-value">${included}</span><span class="stat-meta">${total - included} require a plan change</span></div>`}
+        : `<div class="stat-card"><span class="stat-label">${icon("check")}In license</span><span class="stat-value">${included}</span><span class="stat-meta">${total - included} require an edition change</span></div>`}
       <div class="stat-card"><span class="stat-label">${icon("sliders")}Admin surfaces</span><span class="stat-value">${adminSurfaces}</span><span class="stat-meta">${community ? "Preview from this console" : "Open from this console"}</span></div>
       <div class="stat-card"><span class="stat-label">${icon("check")}Coverage</span><span class="stat-value">${total - uncovered}/${total}</span><span class="stat-meta">Catalog entries with a management screen</span></div>
     </div>
-    ${community ? "" : `<div style="margin-bottom:4px"><input class="input" id="enterpriseFeatureSearch" type="search" placeholder="Search features" aria-label="Search enterprise features"></div>`}
+    <div class="enterprise-catalog-toolbar"><input class="input" id="enterpriseFeatureSearch" type="search" placeholder="Search capabilities, for example SSO, eDiscovery or mail merge" aria-label="Search enterprise features"><span>${total} capabilities · ${adminSurfaces} with an admin screen</span></div>
     <div id="enterpriseFeatureGroups">${cards || `<div class="card card-pad"><div class="empty">${icon("sparkles")}<h3>No paid feature catalog</h3><p>The license snapshot did not include feature metadata.</p></div></div>`}</div>`;
   $$("[data-feature-preview]").forEach((button) => button.addEventListener("click", () => renderEnterpriseFeaturePreview(button.dataset.featurePreview)));
+  $$("[data-enterprise-cta]").forEach((button) => button.addEventListener("click", () => openEnterpriseCTA(button.dataset.enterpriseCta, "Enterprise features")));
   const search = $("#enterpriseFeatureSearch");
   search?.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
@@ -3678,37 +4138,6 @@ function opsTable(headers, rows, emptyTitle, emptyCopy) {
 
 function opsSwitch(id, checked, label) {
   return `<button class="switch" type="button" id="${id}" role="switch" aria-checked="${checked ? "true" : "false"}" aria-label="${esc(label)}"></button>`;
-}
-
-async function renderAnalytics() {
-  loading("Usage analytics");
-  try {
-    const data = await api("usage/analytics");
-    const series = Array.isArray(data.sendSeries) ? data.sendSeries : [];
-    const peak = Math.max(1, ...series.map((point) => Number(point.sent) || 0));
-    const bars = series.map((point) => {
-      const sent = Number(point.sent) || 0;
-      const height = Math.max(2, Math.round((sent / peak) * 100));
-      return `<div title="${esc(point.day)}: ${sent} sent" style="flex:1;min-width:3px;height:${height}%;background:var(--accent,#0f6cbd);border-radius:3px 3px 0 0"></div>`;
-    }).join("");
-    const seriesRows = series.map((point) => `<tr><td>${esc(point.day)}</td><td>${Number(point.sent) || 0}</td></tr>`).join("");
-    const cost = (Number(data.aiCostMicrosThisMonth) || 0) / 1000000;
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Usage analytics</h1><p>Storage, mail volume, collaboration and AI adoption for ${esc(data.tenant?.name || state.activeTenant.name)}.</p></div><div class="view-actions"><button class="btn secondary" type="button" data-action="refresh-analytics">${icon("refresh")}Refresh</button></div></div>
-      <div class="stat-grid">
-        ${opsStat("Users", Number(data.users || 0).toLocaleString(), "Active accounts in this organization", "users")}
-        ${opsStat("Storage used", formatBytes(data.storageBytes), "Across every mailbox", "drive")}
-        ${opsStat("Mail messages", Number(data.mailMessages || 0).toLocaleString(), "Non-draft messages retained", "mail")}
-        ${opsStat("Sent · 30 days", Number(data.sentLast30Days || 0).toLocaleString(), "Outbound events", "send")}
-        ${opsStat("Files", Number(data.files || 0).toLocaleString(), "Drive and attachment records", "drive")}
-        ${opsStat("Tasks", Number(data.tasks || 0).toLocaleString(), "Open and completed tasks", "check")}
-        ${opsStat("Calendar events", Number(data.calendarEvents || 0).toLocaleString(), "Stored events", "clock")}
-        ${opsStat("AI requests", `${Number(data.aiRequestsThisMonth || 0).toLocaleString()} · $${cost.toFixed(4)}`, "This calendar month", "sparkles")}
-      </div>
-      <div class="card" style="margin-top:16px"><div class="card-head"><div><h2>Outbound mail · last 30 days</h2><p>Messages recorded by the outbound event ledger.</p></div><span class="badge neutral">${Number(data.sentLast30Days || 0).toLocaleString()} sent</span></div><div class="card-pad">
-        ${series.length ? `<div role="img" aria-label="Bar chart of outbound messages per day for the last 30 days" style="display:flex;align-items:flex-end;gap:3px;height:140px;padding:6px 0 0">${bars}</div><details style="margin-top:12px"><summary class="muted" style="font-size:11px;cursor:pointer">View daily figures</summary><div class="table-wrap" style="margin-top:8px"><div class="table-scroll"><table class="data"><thead><tr><th>Day</th><th>Sent</th></tr></thead><tbody>${seriesRows}</tbody></table></div></div></details>` : `<div class="empty">${icon("mail")}<h3>No outbound events yet</h3><p>The send series appears after the first outbound message is recorded.</p></div>`}
-      </div></div>`;
-    $('[data-action="refresh-analytics"]')?.addEventListener("click", renderAnalytics);
-  } catch (error) { viewError(error); }
 }
 
 async function renderCRM() {
@@ -3765,7 +4194,7 @@ async function renderSupportOps() {
       </div>
       <div class="dashboard-grid" style="margin-top:16px">
         <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>Support bundle</h2><p>Counts, license state, migrations and safe diagnostics. No mailbox content or credentials.</p></div><span class="badge active">${icon("check")}Ready</span></div>
-          <div class="detail-list"><div class="detail-row"><span>Generated</span><b>${esc(bundle.generatedAt ? formatDate(bundle.generatedAt, { time: true }) : "—")}</b></div><div class="detail-row"><span>Deployment ID</span><b>${esc(license.deploymentId || "—")}</b></div><div class="detail-row"><span>License loaded</span><b>${license.loaded ? "Yes" : "No"}</b></div><div class="detail-row"><span>AI configured</span><b>${checks.aiConfigured ? "Yes" : "No"}</b></div><div class="detail-row"><span>Migrations shown</span><b>${(bundle.migrations || []).length}</b></div></div>
+          <div class="detail-list"><div class="detail-row"><span>Generated</span><b>${esc(bundle.generatedAt ? formatDate(bundle.generatedAt, { time: true }) : "—")}</b></div><div class="detail-row"><span>Deployment ID</span><b>${esc(license.deploymentId || "—")}</b></div><div class="detail-row"><span>License loaded</span><b>${license.loaded ? "Yes" : "No"}</b></div><div class="detail-row"><span>AI configured</span><b>${checks.aiConfigured ? "Yes" : "No"}</b></div><div class="detail-row"><span>Migrations shown</span><b>${(bundle.migrations || []).length}</b></div><div class="detail-row"><span>Sign-in location</span><b>${state.server?.geoip?.configured ? "GeoIP configured" : "GeoIP not configured"}</b></div></div>
           <p class="muted" style="font-size:11px;margin:12px 0 0">Share the downloaded JSON with Alt8Mail support only. It contains organization identifiers but no message bodies or passwords.</p>
         </div>
         <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>Optional telemetry</h2><p>A periodic heartbeat with version and usage counts. Disabled by default.</p></div><span class="badge ${telemetry.enabled ? "active" : "neutral"}">${telemetry.enabled ? "Enabled" : "Disabled"}</span></div>
@@ -3804,6 +4233,8 @@ async function renderIdentityProviders() {
       <label class="field"><span>Issuer URL</span><input class="input" id="oidcIssuer" type="url" value="${esc(oidc.issuer || "")}" placeholder="https://login.example.com"></label>
       <div class="field-row"><label class="field"><span>Client ID</span><input class="input" id="oidcClientId" value="${esc(oidc.clientId || "")}"></label><label class="field"><span>Client secret ${oidc.clientSecretSet ? '<small class="muted">— configured; leave blank to keep</small>' : ""}</span><input class="input" id="oidcClientSecret" type="password" autocomplete="new-password" placeholder="${oidc.clientSecretSet ? "••••••••••••" : "Client secret"}"></label></div>
       <label class="field"><span>Redirect URL</span><input class="input" id="oidcRedirectUrl" type="url" value="${esc(oidcRedirect)}" placeholder="https://mail.example.com/api/auth/oidc/callback"></label>
+      <div class="detail-list" style="margin-top:8px"><div class="detail-row"><span>Admin console callback</span><b class="mono" style="font-size:10.5px;word-break:break-all">${esc(state.server?.adminSSOCallbackUrl || "Set ALT8MAIL_ADMIN_URL or ALT8MAIL_PUBLIC_URL first")}</b></div></div>
+      <p class="muted" style="font-size:10.5px;margin:6px 0 0">Register the admin console callback as an additional allowed redirect URI at the identity provider. Admin sign-in is separate from webmail and never auto-provisions an administrator.</p>
       <div class="field-row"><label class="field"><span>Button label</span><input class="input" id="oidcDisplayName" value="${esc(oidc.displayName || "")}" placeholder="Continue with SSO"></label><label class="field"><span>Allowed email domains</span><input class="input" id="oidcEmailDomains" value="${esc((oidc.emailDomains || []).join(", "))}" placeholder="example.com, example.org"><small class="muted">Leave blank to allow any domain the identity provider verifies.</small></label></div>
       <div class="policy-save" style="margin-top:14px"><span>Saved changes take effect without a restart. Existing password and passkey sign-in remains available.</span><button class="btn primary" type="button" data-action="save-oidc">${icon("check")}Save OIDC settings</button></div>
     </div>`;
@@ -3812,7 +4243,7 @@ async function renderIdentityProviders() {
       <div class="field-row"><label class="field"><span>Button label</span><input class="input" id="samlDisplayName" value="${esc(saml.displayName || "")}" placeholder="Continue with SAML"></label><label class="field"><span>IdP metadata URL</span><input class="input" id="samlMetadataUrl" type="url" value="${esc(saml.metadataUrl || "")}" placeholder="https://idp.example.com/metadata"></label></div>
       <div class="field-row"><label class="field"><span>SP entity ID <small class="muted">optional</small></span><input class="input" id="samlSpEntityId" value="${esc(saml.spEntityId || "")}" placeholder="${esc(saml.spMetadataUrl || "SP metadata URL")}"></label><label class="field"><span>Email attribute</span><input class="input" id="samlEmailAttribute" value="${esc(saml.emailAttribute || "")}" placeholder="email"></label></div>
       <label class="field"><span>Allowed email domains</span><input class="input" id="samlEmailDomains" value="${esc((saml.emailDomains || []).join(", "))}" placeholder="example.com, example.org"></label>
-      <div class="detail-list" style="margin-top:12px"><div class="detail-row"><span>SP metadata URL</span><b class="mono" style="font-size:10.5px;word-break:break-all">${esc(saml.spMetadataUrl || "Configure ALT8MAIL_PUBLIC_URL first")}</b></div><div class="detail-row"><span>SP key pair</span><b>${saml.keySet ? "Configured" : "Not generated"}</b></div></div>
+      <div class="detail-list" style="margin-top:12px"><div class="detail-row"><span>SP metadata URL</span><b class="mono" style="font-size:10.5px;word-break:break-all">${esc(saml.spMetadataUrl || "Configure ALT8MAIL_PUBLIC_URL first")}</b></div><div class="detail-row"><span>Admin SP metadata</span><b class="mono" style="font-size:10.5px;word-break:break-all">${esc(state.server?.adminSAMLMetadataUrl || "Set ALT8MAIL_ADMIN_URL or ALT8MAIL_PUBLIC_URL first")}</b></div><div class="detail-row"><span>Admin ACS URL</span><b class="mono" style="font-size:10.5px;word-break:break-all">${esc(state.server?.adminSAMLAcsUrl || "Unavailable")}</b></div><div class="detail-row"><span>SP key pair</span><b>${saml.keySet ? "Configured" : "Not generated"}</b></div></div>
       <label class="field" style="margin-top:12px"><span>SP certificate (PEM)</span><textarea class="input mono" id="samlCertificate" rows="4" readonly>${esc(saml.certificatePEM || "")}</textarea><small class="muted">Add this certificate or the SP metadata URL to your identity provider.</small></label>
       <div class="policy-save" style="margin-top:14px"><span>Generating a key pair replaces the current SP certificate. Update the identity provider before saving and enabling SAML.</span><button class="btn secondary" type="button" data-action="generate-saml">${icon("key")}Generate SP key pair</button><button class="btn primary" type="button" data-action="save-saml">${icon("check")}Save SAML settings</button></div>
     </div>`;
@@ -3952,7 +4383,7 @@ async function renderBackupRestore() {
   $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Backup &amp; restore</h1><p>Archives are created, downloaded and restored from System Control, where the operation is audited and signed in as the host administrator.</p></div><div class="view-actions">${controlURL ? `<a class="btn primary" href="${esc(controlURL)}/#/backups" target="_blank" rel="noopener noreferrer">${icon("external")}Open System Control backups</a>` : `<span class="badge pending">${icon("alert")}Control URL not configured</span>`}</div></div>
     <div class="dashboard-grid">
       <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>What an archive covers</h2><p>Choose the content set when creating a backup in System Control.</p></div><span class="badge active">${icon("check")}Audited</span></div><div class="detail-list">${contents.map(([label, copy]) => `<div class="detail-row"><span>${esc(label)}</span><b style="font-weight:500;text-align:right;max-width:60%">${esc(copy)}</b></div>`).join("")}</div></div>
-      <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>Restore posture</h2><p>Mailbox restore is a paid Control-plane capability.</p></div></div><div class="detail-list"><div class="detail-row"><span>Archive creation</span><b>System Control → Backups</b></div><div class="detail-row"><span>Download</span><b>Streamed by Control with host-admin authentication</b></div><div class="detail-row"><span>Mailbox restore</span><b>Preview, restore and audit</b></div><div class="detail-row"><span>Retention</span><b>Configured by the host operator</b></div></div>${controlURL ? `<p class="muted" style="font-size:11px;margin:12px 0 0">This console cannot download archives because they require the host administrator's Control session. Use the button above.</p>` : `<div class="card card-pad" style="margin-top:12px;background:var(--surface-2,#f5f7fb)"><b>Set the Control URL</b><p class="muted" style="font-size:11px;margin:6px 0">Add <code>ALT8MAIL_CONTROL_URL=https://your-control-host:8808</code> to the admin service environment, then restart <code>a8m-admin</code>. The button will open the audited backup and restore screens.</p></div>`}</div>
+      <div class="card card-pad"><div class="card-head" style="padding:0 0 12px"><div><h2>Restore posture</h2><p>Archive creation and mailbox restore are available in every edition from the host Control plane.</p></div></div><div class="detail-list"><div class="detail-row"><span>Archive creation</span><b>System Control → Backups</b></div><div class="detail-row"><span>Download</span><b>Streamed by Control with host-admin authentication</b></div><div class="detail-row"><span>Mailbox restore</span><b>Preview, restore and audit</b></div><div class="detail-row"><span>Retention</span><b>Configured by the host operator</b></div></div>${controlURL ? `<p class="muted" style="font-size:11px;margin:12px 0 0">This console cannot download archives because they require the host administrator's Control session. Use the button above.</p>` : `<div class="card card-pad" style="margin-top:12px;background:var(--surface-2,#f5f7fb)"><b>Set the Control URL</b><p class="muted" style="font-size:11px;margin:6px 0">Add <code>ALT8MAIL_CONTROL_URL=https://your-control-host:8808</code> to the admin service environment, then restart <code>a8m-admin</code>. The button will open the audited backup and restore screens.</p></div>`}</div>
     </div>`;
 }
 
@@ -3963,7 +4394,7 @@ async function renderTenants() {
     const data = await api("tenants");
     const admins = await api("system/admins").catch(() => ({ admins: [], currentUserId: "" }));
     const tenants = data.tenants || [];
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Organizations</h1><p>Every tenant on the Alt8Mail control plane.</p></div><div class="view-actions"><button class="btn primary" data-action="new-tenant">${icon("plus")}New organization</button></div></div><div class="table-wrap"><div class="table-scroll"><table class="data"><thead><tr><th>Organization</th><th>Status</th><th>Plan</th><th>Users</th><th>Domains</th><th>Storage</th><th>Region</th><th></th></tr></thead><tbody>${tenants.map((tenant) => `<tr class="clickable"><td><div class="user-cell"><span class="avatar" style="background:#34557a">${esc(initials(tenant.name))}</span><div><b>${esc(tenant.name)} ${tenant.id === state.activeTenant.id ? `<span class="badge neutral">Current</span>` : ""}</b><small>${esc(tenant.slug)}</small></div></div></td><td>${badge(tenant.status)}</td><td>${esc(tenant.plan)}</td><td>${tenant.activeUsers} active / ${tenant.users}</td><td>${tenant.domains}</td><td>${formatBytes(tenant.storage?.usedBytes)}</td><td>${esc(tenant.region)}</td><td><div class="row-actions">${tenant.id !== state.activeTenant.id ? `<button class="btn small secondary" data-tenant-switch="${esc(tenant.id)}">Open</button>` : ""}<button class="icon-button" data-tenant-suspend="${esc(tenant.id)}" data-tenant-status="${esc(tenant.status)}" aria-label="${tenant.status === "active" ? "Suspend" : "Activate"} ${esc(tenant.name)}">${icon(tenant.status === "active" ? "pause" : "play")}</button></div></td></tr>`).join("")}</tbody></table></div></div><div class="card" style="margin-top:16px"><div class="card-head"><div><h2>System administrators</h2><p>Platform-wide access across every organization. Keep this list small.</p></div><span class="badge system">${admins.count || 0} admin${(admins.count || 0) === 1 ? "" : "s"}</span></div><div class="card-pad"><div id="systemAdminList">${(admins.admins || []).map((admin) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:8px"><span class="avatar" style="width:26px;height:26px;font-size:9px;background:${esc(admin.color)}">${esc(admin.initials)}</span>${esc(admin.name)} <small class="muted">${esc(admin.email)}</small></span><b>${admin.id === admins.currentUserId ? `<span class="badge neutral">You</span>` : `<button class="btn small ghost" data-revoke-system-admin="${esc(admin.id)}">Revoke</button>`}</b></div>`).join("") || `<div class="empty-mini">No system administrators.</div>`}</div><form id="grantSystemAdminForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Grant by email</span><input id="grantSystemAdminEmail" type="email" placeholder="colleague@a8m.test" required></label><button class="btn secondary" type="submit">${icon("shield")}Grant access</button></form></div></div>`;
+    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Organizations</h1><p>Every tenant on the Alt8Mail control plane.</p></div><div class="view-actions"><button class="btn primary" data-action="new-tenant">${icon("plus")}New organization</button></div></div><div class="table-wrap"><div class="table-scroll"><table class="data"><thead><tr><th>Organization</th><th>Status</th><th>Tier</th><th>Users</th><th>Domains</th><th>Storage</th><th>Region</th><th></th></tr></thead><tbody>${tenants.map((tenant) => `<tr class="clickable"><td><div class="user-cell"><span class="avatar" style="background:#34557a">${esc(initials(tenant.name))}</span><div><b>${esc(tenant.name)} ${tenant.id === state.activeTenant.id ? `<span class="badge neutral">Current</span>` : ""}</b><small>${esc(tenant.slug)}</small></div></div></td><td>${badge(tenant.status)}</td><td>${esc(tenant.plan)}</td><td>${tenant.activeUsers} active / ${tenant.users}</td><td>${tenant.domains}</td><td>${formatBytes(tenant.storage?.usedBytes)}</td><td>${esc(tenant.region)}</td><td><div class="row-actions">${tenant.id !== state.activeTenant.id ? `<button class="btn small secondary" data-tenant-switch="${esc(tenant.id)}">Open</button>` : ""}<button class="icon-button" data-tenant-suspend="${esc(tenant.id)}" data-tenant-status="${esc(tenant.status)}" aria-label="${tenant.status === "active" ? "Suspend" : "Activate"} ${esc(tenant.name)}">${icon(tenant.status === "active" ? "pause" : "play")}</button></div></td></tr>`).join("")}</tbody></table></div></div><div class="card" style="margin-top:16px"><div class="card-head"><div><h2>System administrators</h2><p>Platform-wide access across every organization. Keep this list small.</p></div><span class="badge system">${admins.count || 0} admin${(admins.count || 0) === 1 ? "" : "s"}</span></div><div class="card-pad"><div id="systemAdminList">${(admins.admins || []).map((admin) => `<div class="detail-row"><span style="display:flex;align-items:center;gap:8px"><span class="avatar" style="width:26px;height:26px;font-size:9px;background:${esc(admin.color)}">${esc(admin.initials)}</span>${esc(admin.name)} <small class="muted">${esc(admin.email)}</small></span><b>${admin.id === admins.currentUserId ? `<span class="badge neutral">You</span>` : `<button class="btn small ghost" data-revoke-system-admin="${esc(admin.id)}">Revoke</button>`}</b></div>`).join("") || `<div class="empty-mini">No system administrators.</div>`}</div><form id="grantSystemAdminForm" class="inline-form" style="margin-top:14px"><label class="field"><span>Grant by email</span><input id="grantSystemAdminEmail" type="email" placeholder="colleague@a8m.test" required></label><button class="btn secondary" type="submit">${icon("shield")}Grant access</button></form></div></div>`;
     $$("[data-tenant-switch]").forEach((button) => button.addEventListener("click", () => switchTenant(button.dataset.tenantSwitch)));
     $$("[data-tenant-suspend]").forEach((button) => button.addEventListener("click", () => toggleTenant(button.dataset.tenantSuspend, button.dataset.tenantStatus)));
     $$("[data-revoke-system-admin]").forEach((button) => button.addEventListener("click", async () => {
@@ -3982,7 +4413,7 @@ function openNewTenantModal() {
     title: "Create an organization",
     subtitle: "Provision a tenant, primary domain and optional owner account.",
     wide: true,
-    body: `<form id="newTenantForm"><div class="field-row"><label class="field"><span>Organization name</span><input data-tenant-field="name" placeholder="Northwind Labs" required></label><label class="field"><span>Slug</span><input data-tenant-field="slug" placeholder="northwind" required></label></div><div class="field-row"><label class="field"><span>Primary mail domain</span><input data-tenant-field="primaryDomain" placeholder="northwind.com" required></label><label class="field"><span>Plan</span><select data-tenant-field="plan">${["starter", "business", "enterprise", "education"].map((plan) => `<option value="${plan}" ${plan === "business" ? "selected" : ""}>${plan[0].toUpperCase() + plan.slice(1)}</option>`).join("")}</select></label></div><div class="field-row"><label class="field"><span>Region</span><select data-tenant-field="region">${["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1"].map((region) => `<option value="${region}">${region}</option>`).join("")}</select></label><label class="field"><span>Owner name</span><input data-tenant-field="ownerName" placeholder="Avery Chen"></label><label class="field"><span>Owner email</span><input data-tenant-field="ownerEmail" type="email" placeholder="owner@northwind.com"></label></div><p class="muted" style="font-size:10.5px">The owner is created with a temporary web password and mailbox password, both shown once.</p></form>`,
+    body: `<form id="newTenantForm"><div class="field-row"><label class="field"><span>Organization name</span><input data-tenant-field="name" placeholder="Northwind Labs" required></label><label class="field"><span>Slug</span><input data-tenant-field="slug" placeholder="northwind" required></label></div><div class="field-row"><label class="field"><span>Primary mail domain</span><input data-tenant-field="primaryDomain" placeholder="northwind.com" required></label><label class="field"><span>Organization tier</span><select data-tenant-field="plan">${["starter", "business", "enterprise", "education"].map((plan) => `<option value="${plan}" ${plan === "business" ? "selected" : ""}>${plan[0].toUpperCase() + plan.slice(1)}</option>`).join("")}</select></label></div><div class="field-row"><label class="field"><span>Region</span><select data-tenant-field="region">${["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1"].map((region) => `<option value="${region}">${region}</option>`).join("")}</select></label><label class="field"><span>Owner name</span><input data-tenant-field="ownerName" placeholder="Avery Chen"></label><label class="field"><span>Owner email</span><input data-tenant-field="ownerEmail" type="email" placeholder="owner@northwind.com"></label></div><p class="muted" style="font-size:10.5px">The owner is created with a temporary web password and mailbox password, both shown once.</p></form>`,
     footer: `<button class="btn secondary" data-modal-close>Cancel</button><button class="btn primary" data-modal-submit="newTenantForm">Create organization</button>`
   });
 }
@@ -4027,26 +4458,168 @@ async function renderSettings() {
       .filter((item) => item.enabled !== false && item.status !== "pseudo" && !item.hidden)
       .map((item) => `<option value="${esc(item.code)}"${item.code === (webmailSettings.defaultLocale || "") ? " selected" : ""}>${esc(item.label)} · ${esc(item.code)}</option>`)
       .join("");
-    $("#viewRoot").innerHTML = `<div class="view-head"><div><h1>Organization settings</h1><p>Profile, billing contact and branding for ${esc(tenant.name)}.</p></div></div><div class="dashboard-grid"><div class="card"><div class="card-head"><div><h2>Organization profile</h2><p>Visible to administrators and used in communications.</p></div></div><div class="card-pad"><form id="tenantSettingsForm"><div class="field-row"><label class="field"><span>Organization name</span><input data-settings-field="name" value="${esc(tenant.name)}" required></label><label class="field"><span>Billing email</span><input data-settings-field="billingEmail" type="email" value="${esc(tenant.billingEmail || "")}" placeholder="billing@company.com"></label></div>${state.admin?.isSystemAdmin ? `<div class="field-row"><label class="field"><span>Plan</span><select data-settings-field="plan">${["starter", "business", "enterprise", "education"].map((plan) => `<option value="${plan}" ${tenant.plan === plan ? "selected" : ""}>${plan[0].toUpperCase() + plan.slice(1)}</option>`).join("")}</select></label><label class="field"><span>Region</span><select data-settings-field="region">${["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1"].map((region) => `<option value="${region}" ${tenant.region === region ? "selected" : ""}>${region}</option>`).join("")}</select></label></div>` : ""}<div class="field-row"><label class="field"><span>Product name</span><input data-settings-branding="productName" value="${esc(branding.productName || "")}"></label><label class="field"><span>Primary color</span><input data-settings-branding="primaryColor" type="color" value="${esc(branding.primaryColor || "#0f6cbd")}"></label></div><div class="field-row"><label class="field"><span>Support email</span><input data-settings-branding="supportEmail" type="email" value="${esc(branding.supportEmail || "")}"></label><label class="field"><span>Login message</span><input data-settings-branding="loginMessage" value="${esc(branding.loginMessage || "")}"></label></div><div class="field-row"><label class="field"><span>Logo URL</span><input data-settings-branding="logoUrl" type="url" value="${esc(branding.logoUrl || "")}" placeholder="https://cdn.company.com/logo.png"></label><label class="field"><span>Support URL</span><input data-settings-branding="supportUrl" type="url" value="${esc(branding.supportUrl || "")}" placeholder="https://company.com/support"></label></div><div class="field-row"><label class="field"><span>Legal URL</span><input data-settings-branding="legalUrl" type="url" value="${esc(branding.legalUrl || "")}" placeholder="https://company.com/legal"></label><label class="field"><span>Custom webmail hosts</span><input data-settings-branding="webmailHosts" value="${esc((branding.webmailHosts || []).join(", "))}" placeholder="mail.company.com, webmail.company.com"></label></div><label class="field" style="display:flex;align-items:center;gap:8px"><input data-settings-branding="hideAttribution" type="checkbox" ${branding.hideAttribution ? "checked" : ""}><span>Hide “via Alt8Mail” attribution</span></label><p class="muted" style="font-size:10.5px;margin:0 0 12px">Applied to the webmail sign-in screen, app shell and outbound mail footer when the product name or support address differs from Alt8Mail defaults. Logo/support/legal links, custom hosts and attribution removal require the paid white_label entitlement; each host needs an enabled webmail Web Net route and certificate. Up to 5 hosts, comma-separated.</p><div style="display:flex;justify-content:flex-end"><button class="btn primary" type="submit">${icon("check")}Save settings</button></div></form></div></div><div><div class="card"><div class="card-head"><div><h2>Email language</h2><p>Default language for new mailbox users in this organization.</p></div></div><div class="card-pad"><label class="field"><span>Default language for new users</span><select data-settings-webmail="defaultLocale"><option value="">System default</option>${languageOptions}</select></label><p class="muted" style="font-size:10.5px;margin:9px 0 0">Only languages enabled in System Control → Languages appear here. New users can still choose any enabled language after sign-in.</p><p class="muted" style="font-size:10.5px;margin:6px 0 0">${languageOptions ? "" : "The enabled-language list is unavailable right now. Reopen this page after the webmail service is reachable."}</p></div></div><div class="card" style="margin-top:14px"><div class="card-head"><div><h2>My security</h2><p>Admin console protection.</p></div></div><div class="card-pad"><div class="detail-list"><div class="detail-row"><span>Authenticator</span><b>${state.admin?.security?.twoFactor?.totpEnabled ? "Enabled" : "Not enrolled"}</b></div><div class="detail-row"><span>Recovery codes</span><b>${state.admin?.security?.twoFactor?.recoveryCodesRemaining || 0} remaining</b></div><div class="detail-row"><span>Active admin sessions</span><b>${state.admin?.security?.twoFactor?.passkeys?.length ? `${state.admin.security.twoFactor.passkeys.length} passkeys` : "Password + MFA"}</b></div></div><button class="btn secondary" data-action="open-security" style="margin-top:14px">${icon("shield")}Manage security</button></div></div><div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Tenant lifecycle</h2><p>${tenant.status === "active" ? "Active organization" : "Suspended organization"}</p></div></div><div class="card-pad"><p class="muted" style="font-size:11px">${state.admin?.isSystemAdmin ? "System administrators can suspend this organization from the Organizations page." : "Organization lifecycle is managed by Alt8Mail support."}</p></div></div></div></div>`;
-    $("#tenantSettingsForm").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const button = event.target.querySelector("button[type=submit]");
-      setBusy(button, true, "Saving…");
-      const body = {};
-      $$("[data-settings-field]").forEach((input) => { body[input.dataset.settingsField] = input.value.trim(); });
-      const branding = {};
-      $$("[data-settings-branding]").forEach((input) => {
-        if (input.type === "checkbox") branding[input.dataset.settingsBranding] = input.checked;
-        else branding[input.dataset.settingsBranding] = input.value.trim();
-      });
-      branding.webmailHosts = String(branding.webmailHosts || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
-      body.branding = branding;
-      const webmail = {};
-      $$("[data-settings-webmail]").forEach((input) => { webmail[input.dataset.settingsWebmail] = input.value; });
-      body.webmail = webmail;
-      try { await api("settings", { method: "PATCH", body }); toast("Organization settings saved"); await loadBootstrap(); renderSettings(); } catch (error) { showError(error); setBusy(button, false); }
+    const editionLabel = state.license?.editionLabel || "Community Edition";
+    const accent = /^#[0-9a-f]{6}$/i.test(branding.primaryColor || "") ? branding.primaryColor : "#0f6cbd";
+    const productName = branding.productName || tenant.name;
+    const supportEmail = branding.supportEmail || "";
+    const localeLabel = (localeData.locales || []).find((item) => item.code === webmailSettings.defaultLocale)?.label || "System default";
+    const profileChecks = [tenant.name, tenant.billingEmail, branding.productName, branding.supportEmail, branding.logoUrl, branding.supportUrl, branding.legalUrl, webmailSettings.defaultLocale];
+    const completeness = Math.round((profileChecks.filter(Boolean).length / profileChecks.length) * 100);
+    const webmailHosts = (branding.webmailHosts || []).filter(Boolean);
+    $("#viewRoot").innerHTML = `<header class="settings-hero">
+      <div class="settings-hero-mark" style="--brand:${esc(accent)}">${esc(initials(tenant.name))}</div>
+      <div class="settings-hero-copy">
+        <span class="eyebrow">Organization settings</span>
+        <h1>${esc(tenant.name)}</h1>
+        <p>${esc(tenant.billingEmail || "No billing contact yet")}<span class="sep">·</span>${esc(tenant.region || "Region not set")}<span class="sep">·</span>${esc(editionLabel)}</p>
+        <div class="settings-hero-tags">${badge(tenant.status)}<span class="badge neutral">${icon("globe")}${esc(webmailHosts.length ? `${webmailHosts.length} custom host${webmailHosts.length === 1 ? "" : "s"}` : "Default webmail host")}</span><span class="badge neutral">${icon("info")}${esc(localeLabel)}</span></div>
+      </div>
+      <div class="settings-hero-side">
+        <div class="settings-readiness"><div><span>Profile completeness</span><b>${completeness}%</b></div><div class="settings-meter"><i style="width:${completeness}%"></i></div><small>${completeness === 100 ? "Every detail is in place." : "Finish the remaining details for a consistent sign-in experience."}</small></div>
+        <a class="btn secondary" href="#/enterprise-features">${icon("sparkles")}Explore Enterprise</a>
+      </div>
+    </header>
+    <p class="page-purpose">${icon("info", "icon-sm")}<span>Your organization's profile, mailbox branding and default language. These details appear in the admin console, webmail sign-in and outbound mail footer.</span></p>
+    <form id="tenantSettingsForm" class="settings-layout">
+      <div class="settings-main">
+        <section class="settings-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("building")}</span><div><h2>Organization profile</h2><p>The name and contact details administrators see across the console.</p></div><span class="badge neutral">Required</span></div>
+          <div class="settings-card-body">
+            <div class="settings-form-grid">
+              <label class="field"><span>Organization name</span><input data-settings-field="name" value="${esc(tenant.name)}" required><small class="muted">Shown in the organization switcher and audit records.</small></label>
+              <label class="field"><span>Billing email</span><input data-settings-field="billingEmail" type="email" value="${esc(tenant.billingEmail || "")}" placeholder="billing@company.com"><small class="muted">Invoices and edition notices go here. Mailbox notifications do not.</small></label>
+              ${state.admin?.isSystemAdmin ? `<label class="field"><span>Organization tier</span><select data-settings-field="plan">${["starter", "business", "enterprise", "education"].map((plan) => `<option value="${plan}" ${tenant.plan === plan ? "selected" : ""}>${plan[0].toUpperCase() + plan.slice(1)}</option>`).join("")}</select><small class="muted">Legacy organization metadata. Paid capabilities come from the active license edition.</small></label><label class="field"><span>Region</span><select data-settings-field="region">${["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1"].map((region) => `<option value="${region}" ${tenant.region === region ? "selected" : ""}>${region}</option>`).join("")}</select><small class="muted">Data residency for new mailboxes.</small></label>` : ""}
+            </div>
+          </div>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("sparkles")}</span><div><h2>Branding</h2><p>Make webmail feel like part of your company instead of a generic mail client.</p></div><span class="badge warning">${icon("lock")}White label</span></div>
+          <div class="settings-card-body">
+            <div class="settings-brand-layout">
+              <div class="settings-form-grid">
+                <label class="field"><span>Product name</span><input data-settings-branding="productName" value="${esc(branding.productName || "")}" placeholder="${esc(tenant.name)}"><small class="muted">Replaces “Alt8Mail” on the sign-in screen and app shell.</small></label>
+                <label class="field settings-color-field"><span>Primary color</span><div class="settings-color-control"><input data-settings-branding="primaryColor" type="color" value="${esc(accent)}"><code data-brand-color-value>${esc(accent.toUpperCase())}</code></div><small class="muted">Used for sign-in buttons, links and focus rings.</small></label>
+                <label class="field"><span>Support email</span><input data-settings-branding="supportEmail" type="email" value="${esc(branding.supportEmail || "")}" placeholder="support@company.com"><small class="muted">Shown on the sign-in screen and in help links.</small></label>
+                <label class="field"><span>Sign-in message</span><input data-settings-branding="loginMessage" value="${esc(branding.loginMessage || "")}" placeholder="Welcome back. Use your company account."><small class="muted">One short line above the password field.</small></label>
+              </div>
+              <aside class="settings-brand-preview" aria-label="Webmail sign-in preview">
+                <div class="brand-preview-chrome"><span></span><span></span><span></span><em>webmail preview</em></div>
+                <div class="brand-preview-body">
+                  <span class="brand-preview-mark" data-brand-preview-mark style="background:${esc(accent)}">${esc(initials(productName))}</span>
+                  <b data-brand-preview-name>${esc(productName)}</b>
+                  <p data-brand-preview-message>${esc(branding.loginMessage || "Sign in to your mailbox")}</p>
+                  <div class="brand-preview-input">name@company.com</div>
+                  <div class="brand-preview-button" data-brand-preview-button style="background:${esc(accent)}">Continue</div>
+                  <small data-brand-preview-support>${esc(supportEmail || "Your support email appears here")}</small>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("globe")}</span><div><h2>Webmail links and hosts</h2><p>Where users go for help, legal information and the mailbox itself.</p></div><span class="badge neutral">Optional</span></div>
+          <div class="settings-card-body">
+            <div class="settings-form-grid">
+              <label class="field"><span>Logo URL</span><input data-settings-branding="logoUrl" type="url" value="${esc(branding.logoUrl || "")}" placeholder="https://cdn.company.com/logo.png"><small class="muted">Shown on the sign-in screen. Use a transparent PNG or SVG.</small></label>
+              <label class="field"><span>Support URL</span><input data-settings-branding="supportUrl" type="url" value="${esc(branding.supportUrl || "")}" placeholder="https://company.com/support"><small class="muted">Linked from the webmail help menu.</small></label>
+              <label class="field"><span>Legal URL</span><input data-settings-branding="legalUrl" type="url" value="${esc(branding.legalUrl || "")}" placeholder="https://company.com/legal"><small class="muted">Terms or privacy policy shown in the footer.</small></label>
+              <label class="field"><span>Custom webmail hosts</span><input data-settings-branding="webmailHosts" value="${esc(webmailHosts.join(", "))}" placeholder="mail.company.com, webmail.company.com"><small class="muted">Up to 5 comma-separated hosts. Each needs a webmail route and certificate.</small></label>
+            </div>
+            <label class="settings-toggle-row"><span><b>Hide the “via Alt8Mail” attribution</b><small>Removes the footer line from outbound mail sent by your users.</small></span><span class="settings-toggle"><input data-settings-branding="hideAttribution" type="checkbox" ${branding.hideAttribution ? "checked" : ""}><span class="settings-toggle-track"></span></span></label>
+            <p class="settings-hint">${icon("info", "icon-sm")}Logo, support and legal links, custom hosts and attribution removal require the paid white-label entitlement. Each host needs an enabled webmail Web Net route and certificate.</p>
+          </div>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("mail")}</span><div><h2>Email language</h2><p>The starting language for new mailbox users in this organization.</p></div><span class="badge neutral">${esc(localeLabel)}</span></div>
+          <div class="settings-card-body">
+            <div class="settings-form-grid settings-form-grid-narrow">
+              <label class="field"><span>Default language for new users</span><select data-settings-webmail="defaultLocale"><option value="">System default</option>${languageOptions}</select><small class="muted">Only languages enabled in System Control → Languages appear here. Users can switch language after signing in.</small></label>
+            </div>
+            ${languageOptions ? "" : `<p class="settings-hint">${icon("alert", "icon-sm")}The enabled-language list is unavailable right now. Reopen this page after the webmail service is reachable.</p>`}
+          </div>
+        </section>
+        <div class="settings-savebar"><span class="save-state"><span class="dot"></span>Branding changes appear at the next webmail sign-in. Profile changes apply immediately.</span><button class="btn primary" type="submit">${icon("check")}Save organization settings</button></div>
+      </div>
+      <aside class="settings-side">
+        <section class="settings-card settings-side-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("layers")}</span><div><h2>At a glance</h2><p>The facts administrators ask about most.</p></div></div>
+          <div class="settings-detail-list">
+            <div><span>Edition</span><b>${esc(editionLabel)}</b></div>
+            <div><span>Region</span><b>${esc(tenant.region || "Not set")}</b></div>
+            <div><span>Status</span><b>${esc(tenant.status === "active" ? "Active" : tenant.status || "Active")}</b></div>
+            <div><span>Billing contact</span><b>${esc(tenant.billingEmail || "Not set")}</b></div>
+            <div><span>Default language</span><b>${esc(localeLabel)}</b></div>
+            <div><span>Webmail hosts</span><b>${webmailHosts.length ? esc(webmailHosts.join(", ")) : "Default host"}</b></div>
+          </div>
+        </section>
+        <section class="settings-card settings-side-card">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("shield")}</span><div><h2>My security</h2><p>Protection for your admin account, not the whole organization.</p></div></div>
+          <div class="settings-detail-list">
+            <div><span>Authenticator</span><b class="${state.admin?.security?.twoFactor?.totpEnabled ? "is-good" : "is-warn"}">${state.admin?.security?.twoFactor?.totpEnabled ? "Enabled" : "Not enrolled"}</b></div>
+            <div><span>Recovery codes</span><b>${state.admin?.security?.twoFactor?.recoveryCodesRemaining || 0} remaining</b></div>
+            <div><span>Passkeys</span><b>${state.admin?.security?.twoFactor?.passkeys?.length || 0} registered</b></div>
+          </div>
+          <button class="btn secondary wide" data-action="open-security" type="button">${icon("key")}Manage my security</button>
+        </section>
+        <section class="settings-card settings-side-card settings-lifecycle">
+          <div class="settings-card-head"><span class="settings-card-icon">${icon("building")}</span><div><h2>Tenant lifecycle</h2><p>${tenant.status === "active" ? "This organization is active." : "This organization is suspended."}</p></div><span class="status ${tenant.status === "active" ? "good" : "warn"}"><span class="dot ${tenant.status === "active" ? "good" : "warn"}"></span>${esc(tenant.status || "active")}</span></div>
+          <p class="settings-hint">${icon("info", "icon-sm")}${state.admin?.isSystemAdmin ? "System administrators can suspend this organization from the Organizations page. Suspension blocks sign-in without deleting mail." : "Organization lifecycle is managed by Alt8Mail support. Contact your account team to change edition or close the tenant."}</p>
+        </section>
+      </aside>
+    </form>`;
+    $("#tenantSettingsForm").addEventListener("submit", submitTenantSettings);
+    const colorInput = $('[data-settings-branding="primaryColor"]');
+    colorInput?.addEventListener("input", () => {
+      const value = /^#[0-9a-f]{6}$/i.test(colorInput.value) ? colorInput.value : "#0f6cbd";
+      $("#viewRoot")?.style.setProperty("--settings-brand", value);
+      const valueLabel = $("[data-brand-color-value]");
+      if (valueLabel) valueLabel.textContent = value.toUpperCase();
+      $$("[data-brand-preview-mark],[data-brand-preview-button]").forEach((node) => { node.style.background = value; });
+      $(".settings-hero-mark")?.style.setProperty("--brand", value);
+    });
+    const productInput = $('[data-settings-branding="productName"]');
+    productInput?.addEventListener("input", () => {
+      const name = productInput.value.trim() || tenant.name;
+      const label = $("[data-brand-preview-name]");
+      if (label) label.textContent = name;
+      const mark = $("[data-brand-preview-mark]");
+      if (mark) mark.textContent = initials(name);
+    });
+    const messageInput = $('[data-settings-branding="loginMessage"]');
+    messageInput?.addEventListener("input", () => {
+      const message = $("[data-brand-preview-message]");
+      if (message) message.textContent = messageInput.value.trim() || "Sign in to your mailbox";
+    });
+    const supportInput = $('[data-settings-branding="supportEmail"]');
+    supportInput?.addEventListener("input", () => {
+      const label = $("[data-brand-preview-support]");
+      if (label) label.textContent = supportInput.value.trim() || "Your support email appears here";
     });
   } catch (error) { viewError(error); }
+}
+
+async function submitTenantSettings(event) {
+  event.preventDefault();
+  const button = event.target.querySelector("button[type=submit]");
+  setBusy(button, true, "Saving…");
+  const body = {};
+  $$("[data-settings-field]").forEach((input) => { body[input.dataset.settingsField] = input.value.trim(); });
+  const branding = {};
+  $$("[data-settings-branding]").forEach((input) => {
+    if (input.type === "checkbox") branding[input.dataset.settingsBranding] = input.checked;
+    else branding[input.dataset.settingsBranding] = input.value.trim();
+  });
+  branding.webmailHosts = String(branding.webmailHosts || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
+  body.branding = branding;
+  const webmail = {};
+  $$("[data-settings-webmail]").forEach((input) => { webmail[input.dataset.settingsWebmail] = input.value; });
+  body.webmail = webmail;
+  try {
+    await api("settings", { method: "PATCH", body });
+    toast("Organization settings saved");
+    await loadBootstrap();
+    renderSettings();
+  } catch (error) { showError(error); setBusy(button, false); }
 }
 
 /* ------------------------------------------------------------
@@ -4060,7 +4633,7 @@ async function openSecurityModal() {
       title: "My security",
       subtitle: "Protect your administrative access with a second factor and revoke stale sessions.",
       wide: true,
-      body: `<div class="detail-list"><div class="detail-row"><span>Authenticator</span><b>${summary.totpEnabled ? "Enabled" : "Not enrolled"}</b></div><div class="detail-row"><span>Recovery codes</span><b>${security.recoveryRemaining || 0} remaining</b></div><div class="detail-row"><span>Admin sessions</span><b>${sessions.count || 0} active</b></div></div><div class="mini-section"><h3>Sessions</h3>${(sessions.sessions || []).map((session) => `<div class="detail-row"><span>${esc(session.device)}<br><small class="muted">${esc(session.ip || "Unknown")}</small></span><b>${session.current ? "This session" : relativeTime(session.lastSeenAt)}</b></div>`).join("")}<button class="btn secondary small" data-action="revoke-other-admins" style="margin-top:9px">${icon("devices")}Sign out other admin sessions</button></div><div class="mini-section"><h3>Password</h3><p class="muted" style="font-size:11px">Changing your password also updates the mailbox password and signs out other admin and webmail sessions.</p><button class="btn secondary small" data-action="change-admin-password">${icon("key")}Change password</button></div>${summary.totpEnabled ? `<div class="mini-section"><h3>Remove authenticator</h3><p class="muted" style="font-size:11px">Requires your password and a current authenticator or recovery code.</p><button class="btn danger" data-action="disable-admin-totp">${icon("trash")}Remove authenticator</button></div>` : `<div class="mini-section"><h3>Add an authenticator</h3><p class="muted" style="font-size:11px">You will scan or enter the secret in your authenticator app, then verify a six-digit code.</p><button class="btn primary" data-action="begin-admin-totp">${icon("shield")}Set up authenticator</button></div>`}`,
+      body: `<div class="detail-list"><div class="detail-row"><span>Authenticator</span><b>${summary.totpEnabled ? "Enabled" : "Not enrolled"}</b></div><div class="detail-row"><span>Recovery codes</span><b>${security.recoveryRemaining || 0} remaining</b></div><div class="detail-row"><span>Admin sessions</span><b>${sessions.count || 0} active</b></div></div><div class="mini-section"><h3>Sessions</h3>${(sessions.sessions || []).map((session) => `<div class="detail-row"><span>${esc(session.device)}<br><small class="muted">${esc(session.ip || "Unknown")}${session.location?.label ? " · " + esc(session.location.label) : ""}</small></span><b>${session.current ? "This session" : relativeTime(session.lastSeenAt)}</b></div>`).join("")}<button class="btn secondary small" data-action="revoke-other-admins" style="margin-top:9px">${icon("devices")}Sign out other admin sessions</button></div><div class="mini-section"><h3>Password</h3><p class="muted" style="font-size:11px">Changing your password also updates the mailbox password and signs out other admin and webmail sessions.</p><button class="btn secondary small" data-action="change-admin-password">${icon("key")}Change password</button></div>${summary.totpEnabled ? `<div class="mini-section"><h3>Remove authenticator</h3><p class="muted" style="font-size:11px">Requires your password and a current authenticator or recovery code.</p><button class="btn danger" data-action="disable-admin-totp">${icon("trash")}Remove authenticator</button></div>` : `<div class="mini-section"><h3>Add an authenticator</h3><p class="muted" style="font-size:11px">You will scan or enter the secret in your authenticator app, then verify a six-digit code.</p><button class="btn primary" data-action="begin-admin-totp">${icon("shield")}Set up authenticator</button></div>`}`,
       footer: `<button class="btn secondary" data-modal-close>Close</button>`
     });
     $('[data-action="revoke-other-admins"]')?.addEventListener("click", async () => {
@@ -4145,20 +4718,102 @@ function trapDialogFocus(container, event) {
   }
 }
 
-function openModal({ title, subtitle = "", body = "", footer = "", wide = false, onMount = null }) {
-  if (!$(".modal")) modalReturnFocus = document.activeElement;
-  $("#modalRoot").innerHTML = `<div class="modal-backdrop" data-modal-backdrop><div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-head"><div class="modal-title"><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div><button class="icon-button modal-close" data-modal-close aria-label="Close">${icon("x")}</button></div><div class="modal-body">${body}</div>${footer ? `<div class="modal-foot">${footer}</div>` : ""}</div></div>`;
-  $$("[data-modal-close]").forEach((button) => button.addEventListener("click", closeModal));
-  $("[data-modal-backdrop]")?.addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModal(); });
-  if (onMount) onMount();
-  setTimeout(() => ($(".modal-body input, .modal-body select, .modal-body textarea") || $("[data-modal-close]"))?.focus(), 60);
+let modalStack = [];
+let modalSequence = 0;
+
+function modalLayerMarkup(entry, index) {
+  const options = entry.options;
+  const offset = index * 30;
+  const minimize = options.onMinimize
+    ? `<button class="icon-btn" type="button" data-modal-minimize aria-label="Minimize ${esc(options.title)}" title="Minimize and resume later">${icon("minus")}</button>`
+    : "";
+  return `<div class="modal-layer" data-modal-layer="${entry.id}" style="z-index:${90 + index * 2}">
+    <div class="modal-scrim" data-modal-backdrop="${entry.id}" style="z-index:${90 + index * 2}"></div>
+    <section class="modal-window${options.wide ? " wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(options.title)}" style="z-index:${91 + index * 2}; transform: translate(calc(-50% + ${offset}px), calc(-50% + ${offset}px))">
+      <header class="modal-head" data-modal-drag="${entry.id}" title="Drag to move">
+        <span class="modal-head-icon">${icon(options.iconName || "sliders")}</span>
+        <div class="modal-head-copy"><h2>${esc(options.title)}</h2>${options.subtitle ? `<p>${esc(options.subtitle)}</p>` : ""}</div>
+        <div class="modal-head-actions">${minimize}<button class="icon-btn" type="button" data-modal-close aria-label="Close">${icon("x")}</button></div>
+      </header>
+      <div class="modal-body">${options.body}</div>
+      ${options.footer ? `<footer class="modal-foot">${options.footer}</footer>` : ""}
+    </section>
+  </div>`;
 }
 
-function closeModal() {
-  $("#modalRoot").innerHTML = "";
-  const previous = modalReturnFocus;
-  modalReturnFocus = null;
-  if (previous && previous.isConnected) setTimeout(() => previous.focus(), 20);
+function bindModalLayer(entry) {
+  const layer = $(`[data-modal-layer="${entry.id}"]`);
+  if (!layer) return;
+  const windowNode = layer.querySelector(".modal-window");
+  const header = layer.querySelector("[data-modal-drag]");
+  layer.querySelectorAll("[data-modal-close]").forEach((button) => button.addEventListener("click", () => closeModal(entry.id)));
+  layer.querySelector("[data-modal-minimize]")?.addEventListener("click", () => {
+    if (typeof entry.options.onMinimize === "function") entry.options.onMinimize();
+    else closeModal(entry.id);
+  });
+  layer.querySelector("[data-modal-backdrop]")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeModal(entry.id);
+  });
+  if (header && windowNode) {
+    let drag = null;
+    header.addEventListener("pointerdown", (event) => {
+      if (window.matchMedia("(max-width: 720px)").matches) return;
+      if (event.target.closest("button, input, select, textarea, a")) return;
+      const rect = windowNode.getBoundingClientRect();
+      drag = { x: event.clientX - rect.left, y: event.clientY - rect.top, width: rect.width, height: rect.height };
+      windowNode.style.transform = "none";
+      windowNode.style.left = rect.left + "px";
+      windowNode.style.top = rect.top + "px";
+      windowNode.classList.add("is-dragging");
+      header.setPointerCapture(event.pointerId);
+    });
+    header.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      const left = Math.max(8, Math.min(event.clientX - drag.x, window.innerWidth - drag.width - 8));
+      const top = Math.max(8, Math.min(event.clientY - drag.y, window.innerHeight - drag.height - 8));
+      windowNode.style.left = left + "px";
+      windowNode.style.top = top + "px";
+    });
+    const endDrag = () => { drag = null; windowNode.classList.remove("is-dragging"); };
+    header.addEventListener("pointerup", endDrag);
+    header.addEventListener("pointercancel", endDrag);
+  }
+  if (entry.options.onMount) entry.options.onMount();
+  setTimeout(() => (layer.querySelector(".modal-body input, .modal-body select, .modal-body textarea, .modal-body textarea") || layer.querySelector("[data-modal-close]"))?.focus(), 60);
+}
+
+function openModal(options) {
+  const { stack = false } = options;
+  if (!stack) {
+    modalStack = [];
+    $("#modalRoot").innerHTML = "";
+  }
+  if (!modalStack.length) modalReturnFocus = document.activeElement;
+  const entry = { id: ++modalSequence, options };
+  modalStack.push(entry);
+  $("#modalRoot").insertAdjacentHTML("beforeend", modalLayerMarkup(entry, modalStack.length - 1));
+  bindModalLayer(entry);
+}
+
+function closeModal(id = null) {
+  if (!modalStack.length) return;
+  let index = modalStack.length - 1;
+  if (id != null) index = modalStack.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  const [entry] = modalStack.splice(index, 1);
+  $(`[data-modal-layer="${entry.id}"]`)?.remove();
+  if (!modalStack.length) {
+    $("#modalRoot").innerHTML = "";
+    const previous = modalReturnFocus;
+    modalReturnFocus = null;
+    if (previous && previous.isConnected) setTimeout(() => previous.focus(), 20);
+  } else {
+    setTimeout(() => {
+      const top = modalStack[modalStack.length - 1];
+      const layer = $(`[data-modal-layer="${top.id}"]`);
+      (layer?.querySelector(".modal-body input, .modal-body select, .modal-body textarea") || layer?.querySelector("[data-modal-close]"))?.focus();
+    }, 30);
+  }
 }
 
 function confirmDialog(title, message, confirm = "Continue", danger = false) {
@@ -4167,10 +4822,13 @@ function confirmDialog(title, message, confirm = "Continue", danger = false) {
       title,
       subtitle: message,
       body: "",
+      iconName: danger ? "alert" : "info",
+      stack: modalStack.length > 0,
       footer: `<button class="btn secondary" data-confirm-cancel>Cancel</button><button class="btn ${danger ? "danger" : "primary"}" data-confirm-ok>${esc(confirm)}</button>`
     });
-    $("[data-confirm-cancel]")?.addEventListener("click", () => { closeModal(); resolve(false); });
-    $("[data-confirm-ok]")?.addEventListener("click", () => { closeModal(); resolve(true); });
+    const layer = $(`[data-modal-layer="${modalStack[modalStack.length - 1].id}"]`);
+    layer?.querySelector("[data-confirm-cancel]")?.addEventListener("click", () => { closeModal(); resolve(false); });
+    layer?.querySelector("[data-confirm-ok]")?.addEventListener("click", () => { closeModal(); resolve(true); });
   });
 }
 
@@ -4214,24 +4872,6 @@ $("#profileMenuBtn").addEventListener("click", () => {
   });
   $('[data-action="logout"]')?.addEventListener("click", logout);
 });
-$("#tenantPicker").addEventListener("click", openTenantSwitcher);
-$("#tenantSwitchMini").addEventListener("click", openTenantSwitcher);
-
-function openTenantSwitcher() {
-  if (!state.tenants.length) return;
-  openModal({
-    title: "Switch organization",
-    subtitle: state.admin?.isSystemAdmin ? "Choose the tenant context for administration." : "You can only administer your own organization.",
-    body: `<div class="entity-grid" style="grid-template-columns:1fr">${state.tenants.map((tenant) => `<button class="entity-card" data-switch-tenant="${esc(tenant.id)}" style="text-align:left;cursor:pointer"><div class="entity-head"><span class="entity-icon">${icon("building")}</span><div class="entity-title"><b>${esc(tenant.name)}</b><small>${esc(tenant.slug)} · ${esc(tenant.plan)}</small></div>${badge(tenant.status)}</div></button>`).join("")}</div>`,
-    footer: `<button class="btn secondary" data-modal-close>Cancel</button>`
-  });
-  $$("[data-switch-tenant]").forEach((button) => button.addEventListener("click", async () => {
-    closeModal();
-    if (button.dataset.switchTenant === state.activeTenant.id) return;
-    await switchTenant(button.dataset.switchTenant);
-  }));
-}
-
 $("#globalSearch").addEventListener("focus", openCommandPalette);
 
 function openCommandPalette() {
@@ -4275,7 +4915,7 @@ document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openCommandPalette(); }
   if (event.key === "Escape") {
     closeCommandPalette();
-    const modal = $(".modal");
+    const modal = $(".modal-window");
     if (modal) {
       event.preventDefault();
       const cancel = modal.querySelector("[data-confirm-cancel]");
@@ -4291,7 +4931,8 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if (event.key === "Tab") {
-    const scope = $(".modal") || $("#drawerRoot .drawer");
+    const windows = $$(".modal-window");
+    const scope = windows[windows.length - 1] || $("#drawerRoot .drawer");
     if (scope) trapDialogFocus(scope, event);
   }
   if (event.key === "Enter" || event.key === " ") {
@@ -4462,7 +5103,7 @@ async function renderStoragePolicy() {
         </div></div>
       </div>
       <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Domain overrides</h2><p>Apply one storage rule to every user on a domain.</p></div><span class="badge neutral">${domainOverrides.length} override${domainOverrides.length === 1 ? "" : "s"}</span></div><div class="card-pad">
-        ${manage ? `<form id="domainStorageForm" class="storage-policy-form"><label class="field"><span>Domain</span><select data-policy-field="domain" required><option value="">Choose a domain</option>${domains.map((domain) => `<option value="${esc(domain)}">${esc(domain)}</option>`).join("")}</select></label>${storagePolicyFields("domain", { mode: "combined" })}<div class="storage-policy-actions"><span class="muted" style="font-size:10.5px">Saving replaces an existing override.</span><button class="btn primary" type="submit">${icon("check")}Save domain policy</button></div></form>` : ""}
+        ${manage ? `<form id="domainStorageForm" class="storage-policy-form"><label class="field"><span>Domain</span><select data-policy-field="domain" required ${domains.length ? "" : "disabled"}><option value="">${domains.length ? "Choose a domain" : "No local domains available"}</option>${domains.map((domain) => `<option value="${esc(domain)}">${esc(domain)}</option>`).join("")}</select><small class="muted">Only mail domains hosted here appear. Remote domains are outbound recipient policies and are excluded.</small></label>${storagePolicyFields("domain", { mode: "combined" })}<div class="storage-policy-actions"><span class="muted" style="font-size:10.5px">Saving replaces an existing override.</span><button class="btn primary" type="submit" ${domains.length ? "" : "disabled"}>${icon("check")}Save domain policy</button></div></form>` : ""}
         <div class="table-wrap"><div class="table-scroll"><table class="data"><thead><tr><th>Domain</th><th>Mode</th><th>Allowances</th><th></th></tr></thead><tbody>${domainRows}</tbody></table></div></div>
       </div></div>
       <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>User overrides</h2><p>Personal rules always win over the domain and organization policy.</p></div><span class="badge neutral">${userOverrides.length} override${userOverrides.length === 1 ? "" : "s"}</span></div><div class="card-pad">
@@ -4647,5 +5288,13 @@ function populateAdminLanguageSelects() {
     await finishLogin();
   } catch {
     showLogin();
+    const params = new URLSearchParams(location.search);
+    const ssoError = params.get("ssoError");
+    if (ssoError) {
+      showLoginError(ssoError);
+      params.delete("ssoError");
+      const query = params.toString();
+      history.replaceState(null, "", location.pathname + (query ? "?" + query : ""));
+    }
   }
 })();

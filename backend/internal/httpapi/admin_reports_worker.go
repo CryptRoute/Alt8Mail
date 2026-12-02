@@ -42,6 +42,7 @@ func (s *Server) StartAdminWorkers(ctx context.Context) {
 	go s.reportQueueWorker(ctx)
 	go s.reportMaintenanceWorker(ctx)
 	go s.reportScheduleWorker(ctx)
+	s.startAnalyticsWorkers(ctx)
 }
 
 func (s *Server) reportWakeChannel() chan struct{} {

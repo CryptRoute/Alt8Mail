@@ -531,6 +531,9 @@ input[type="checkbox"] { accent-color: var(--brand); width: 14px; height: 14px; 
 .user-page-main { padding: 16px 18px 24px; min-width: 0; }
 .user-page-tabs { margin-bottom: 16px; overflow-x: auto; }
 .user-page-panels .tab-panel { padding: 0; }
+.license-seat-panel .section-head { margin-bottom: 10px; }
+.license-seat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.license-seat-actions small { flex: 1 1 260px; font-size: 10.5px; line-height: 1.5; }
 .mini-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .mini-section-head h3 { margin-bottom: 0; }
 .mini-help { margin: 4px 0 12px; color: var(--muted); font-size: 11.5px; line-height: 1.55; }

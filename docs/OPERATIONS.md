@@ -706,6 +706,10 @@ ALT8MAIL_ADMIN_LISTEN=127.0.0.1:8081
 ALT8MAIL_ADMIN_DIR=/opt/a8m/admin
 ALT8MAIL_ADMIN_URL=https://130-94-46-22.sslip.io/admin/
 ALT8MAIL_ADMIN_SESSION_HOURS=8
+# Optional override for sign-in location. The release ships
+# data/geoip/GeoLite2-City.mmdb; point this elsewhere to use a mounted copy.
+# No user IP leaves the server.
+ALT8MAIL_GEOIP_DB_PATH=/opt/a8m/geoip/GeoLite2-City.mmdb
 ALT8MAIL_CLAMAV_ADDR=/var/run/clamav/clamd.ctl
 ALT8MAIL_IMPORT_SCAN=true
 ALT8MAIL_IMPORT_SCAN_MAX_MB=24

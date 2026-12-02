@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "Frasa katalaluan eksport PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Gunakan sekurang-kurangnya 8 aksara. Anda akan memerlukan frasa katalaluan ini apabila mengimport pakej yang dimuat turun ke dalam pelayar anda.",
   "ui.settings.server-key-export-confirm": "Eksport kunci peribadi",
-  "ui.settings.server-key-export-downloaded": "Kunci peribadi dieksport"
+  "ui.settings.server-key-export-downloaded": "Kunci peribadi dieksport",
+  "mail.recall.title": "Panggil balik mesej",
+  "mail.recall.body": "Ingati mesej ini daripada penerima dalaman? Penerima luaran tidak boleh diingati semula.",
+  "mail.recall.confirm": "Ingatan",
+  "mail.recall.requested": "Pemanggilan diminta",
+  "mail.recall.partial": "Panggilan semula separa lengkap",
+  "mail.recall.external": "Panggilan semula hanya tersedia untuk mesej yang dihantar dalam organisasi anda.",
+  "mail.recall.toast": "Peti mel {count} dipanggil semula",
+  "mail.recall.toastPlural": "Peti mel {count} ditarik balik"
 }

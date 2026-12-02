@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 내보내기 패스프레이즈",
   "ui.settings.server-key-export-passphrase-help": "최소 8자 이상 사용하세요. 다운로드된 번들을 브라우저에 가져올 때 이 패스프레이즈가 필요합니다.",
   "ui.settings.server-key-export-confirm": "개인 키 내보내기",
-  "ui.settings.server-key-export-downloaded": "개인 키 내보내기 완료"
+  "ui.settings.server-key-export-downloaded": "개인 키 내보내기 완료",
+  "mail.recall.title": "메시지 회수",
+  "mail.recall.body": "내부 수신자에게 이 메시지를 회수하시겠습니까? 외부 수신자는 회수할 수 없습니다.",
+  "mail.recall.confirm": "회상하다",
+  "mail.recall.requested": "회수 요청됨",
+  "mail.recall.partial": "부분적으로 완료됨을 기억",
+  "mail.recall.external": "메시지 회수는 귀하의 조직 내에서 보낸 메시지에만 사용할 수 있습니다.",
+  "mail.recall.toast": "{count} 메일함 회수됨",
+  "mail.recall.toastPlural": "{count} 우편함 리콜됨"
 }

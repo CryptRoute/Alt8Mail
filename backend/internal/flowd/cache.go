@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/CryptRoute/Alt8Mail/backend/internal/mailflow"
+	"github.com/CryptRoute/Alt8Mail/backend/internal/remotedomain"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -38,6 +39,7 @@ type Cache struct {
 	mu      sync.RWMutex
 	rules   map[string][]mailflow.Rule
 	domains map[string]string
+	remote  map[string][]remotedomain.Rule
 
 	groupMu    sync.Mutex
 	groupCache map[string]groupCacheEntry
@@ -55,6 +57,7 @@ func NewCache(db *pgxpool.Pool, logger *slog.Logger) *Cache {
 	return &Cache{
 		db: db, logger: logger,
 		rules: map[string][]mailflow.Rule{}, domains: map[string]string{},
+		remote:     map[string][]remotedomain.Rule{},
 		groupCache: map[string]groupCacheEntry{},
 		runQueue:   make(chan runBatch, 1024),
 	}
@@ -169,12 +172,38 @@ func (c *Cache) refresh(ctx context.Context) error {
 	if err := domainRows.Err(); err != nil {
 		return err
 	}
+	remoteRows, err := c.db.Query(timeout, `
+		SELECT id::text, tenant_id::text, name, pattern::text, is_default, reply_type,
+		       allow_auto_replies, allow_auto_forwarding, allow_delivery_reports,
+		       allow_non_delivery_reports, allow_meeting_forward, rich_text,
+		       mime_charset, non_mime_charset, priority
+		FROM public.remote_domains
+	`)
+	if err != nil {
+		return err
+	}
+	defer remoteRows.Close()
+	remote := map[string][]remotedomain.Rule{}
+	for remoteRows.Next() {
+		var tenantID string
+		var rule remotedomain.Rule
+		if remoteRows.Scan(&rule.ID, &tenantID, &rule.Name, &rule.Pattern, &rule.IsDefault,
+			&rule.ReplyType, &rule.AllowAutoReplies, &rule.AllowAutoForwarding,
+			&rule.AllowDeliveryReports, &rule.AllowNonDeliveryReports, &rule.AllowMeetingForward,
+			&rule.RichText, &rule.MIMECharset, &rule.NonMIMECharset, &rule.Priority) == nil {
+			remote[tenantID] = append(remote[tenantID], rule)
+		}
+	}
+	if err := remoteRows.Err(); err != nil {
+		return err
+	}
 	for tenantID := range rules {
 		mailflow.SortRules(rules[tenantID])
 	}
 	c.mu.Lock()
 	c.rules = rules
 	c.domains = domains
+	c.remote = remote
 	c.mu.Unlock()
 	return nil
 }
@@ -208,6 +237,23 @@ func scanRule(scanner ruleScanner) (mailflow.Rule, error) {
 	rule.ActiveTo = activeTo
 	rule.LastExecutedAt = lastExecuted
 	return rule, nil
+}
+
+// RemotePolicy resolves the strictest outbound policy for the external
+// recipients of a message. Domains hosted by the same tenant are local and do
+// not use a remote-domain rule.
+func (c *Cache) RemotePolicy(tenantID string, recipients []string) remotedomain.Effective {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	domains := []string{}
+	for _, recipient := range recipients {
+		domain := emailDomain(recipient)
+		if domain == "" || c.domains[domain] == tenantID {
+			continue
+		}
+		domains = append(domains, domain)
+	}
+	return remotedomain.Merge(c.remote[tenantID], domains)
 }
 
 func (c *Cache) RulesForTenant(tenantID string) []mailflow.Rule {

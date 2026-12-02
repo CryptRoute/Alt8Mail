@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase-help": "Utilisez au moins 8 caractères. Vous aurez besoin de cette phrase secrète lors de l'importation du bundle téléchargé dans votre navigateur.",
   "ui.settings.server-key-export-confirm": "Exporter la clé privée",
   "ui.settings.server-key-export-downloaded": "Clé privée exportée",
-  "ui.compose.client-e2ee-attachment-note": "{count} pièce(s) jointe(s) sera(ont) chiffrée(s) dans ce navigateur avec le message · limite {limit}."
+  "ui.compose.client-e2ee-attachment-note": "{count} pièce(s) jointe(s) sera(ont) chiffrée(s) dans ce navigateur avec le message · limite {limit}.",
+  "mail.recall.title": "Rappel de message",
+  "mail.recall.body": "Rappeler ce message auprès des destinataires internes ? Les destinataires externes ne peuvent pas être rappelés.",
+  "mail.recall.confirm": "Rappel",
+  "mail.recall.requested": "Rappel demandé",
+  "mail.recall.partial": "Rappel partiellement complété",
+  "mail.recall.external": "Le rappel n'est disponible que pour les messages envoyés au sein de votre organisation.",
+  "mail.recall.toast": "Boîte aux lettres {count} rappelée",
+  "mail.recall.toastPlural": "Boîtes aux lettres {count} rappelées"
 }

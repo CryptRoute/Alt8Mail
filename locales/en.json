@@ -5300,5 +5300,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 export passphrase",
   "ui.settings.server-key-export-passphrase-help": "Use at least 8 characters. You will need this passphrase when importing the downloaded bundle into your browser.",
   "ui.settings.server-key-export-confirm": "Export private key",
-  "ui.settings.server-key-export-downloaded": "Private key exported"
+  "ui.settings.server-key-export-downloaded": "Private key exported",
+  "mail.recall.title": "Recall message",
+  "mail.recall.body": "Recall this message from internal recipients? External recipients cannot be recalled.",
+  "mail.recall.confirm": "Recall",
+  "mail.recall.requested": "Recall requested",
+  "mail.recall.partial": "Recall partially completed",
+  "mail.recall.external": "Recall is only available for messages sent within your organization.",
+  "mail.recall.toast": "{count} mailbox recalled",
+  "mail.recall.toastPlural": "{count} mailboxes recalled"
 }

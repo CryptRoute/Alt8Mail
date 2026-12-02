@@ -2,8 +2,11 @@ package control
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 )
 
 var filesystemStatLookup = readFilesystemStat
@@ -210,6 +213,20 @@ func (s *Server) sampleStorageVolumes(ctx context.Context) {
 			VALUES ($1, now(), $2, $3, $4, $5, $6)
 			ON CONFLICT (volume_id, sampled_at) DO NOTHING
 		`, volume.ID, stat.TotalBytes, stat.UsedBytes, stat.FreeBytes, stat.InodeUsed, stat.InodeTotal)
+		if s.analytics != nil {
+			used := int64(stat.UsedBytes)
+			_ = s.analytics.Emit(ctx, analytics.Event{
+				OccurredAt: time.Now().UTC(), EventClass: analytics.ClassHost, EventType: "host.storage_sample",
+				SourceSystem: "control.storage_samples",
+				SourceID:     "storage:" + volume.ID + ":" + time.Now().UTC().Format(time.RFC3339Nano),
+				Severity:     analytics.SeverityInfo, Outcome: analytics.OutcomeSuccess, ActorKind: analytics.ActorSystem,
+				Bytes: &used,
+				Attributes: map[string]string{
+					"volume": volume.ID, "usedBytes": strconv.FormatUint(stat.UsedBytes, 10),
+					"totalBytes": strconv.FormatUint(stat.TotalBytes, 10), "freeBytes": strconv.FormatUint(stat.FreeBytes, 10),
+				},
+			})
+		}
 		_, _ = s.db.Exec(ctx, `
 			UPDATE control.storage_volumes
 			SET size_bytes = $2, last_seen_at = now(), updated_at = now(),

@@ -16,7 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/remotedomain"
 	imapclient "github.com/emersion/go-imap/client"
+	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/transform"
 )
 
 type deliveredMail struct {
@@ -107,6 +110,7 @@ func (s *Server) processOutboxItem(ctx context.Context, userID, tenantID, itemID
 			itemCopy["replyTo"] = replyTo
 		}
 	}
+	s.attachRemotePolicy(ctx, tenantID, itemCopy)
 	if account.Kind == mailAccountKindNative && !s.mailDeliveryConfigured() {
 		sentID, err := s.finalizeOutboxItem(userID, tenantID, itemID, "", nil)
 		if err != nil {
@@ -439,6 +443,14 @@ func buildMIMEMessage(item map[string]any, messageID string, attachments []outbo
 	if inReplyTo := stateString(item, "inReplyTo"); inReplyTo != "" {
 		writeHeaderLine(&buffer, "In-Reply-To", inReplyTo)
 	}
+	remotePolicy := effectiveRemotePolicyForItem(item)
+	if stateBool(item, "receipt") && remotePolicy.AllowDeliveryReports {
+		writeHeaderLine(&buffer, "Disposition-Notification-To", formatMailbox(fromName, fromEmail))
+		writeHeaderLine(&buffer, "X-Confirm-Reading-To", fromEmail)
+	}
+	if stateBool(item, "delivery") && remotePolicy.AllowDeliveryReports {
+		writeHeaderLine(&buffer, "Return-Receipt-To", formatMailbox(fromName, fromEmail))
+	}
 	writeHeaderLine(&buffer, "MIME-Version", "1.0")
 	altBoundary := "alt_" + randomToken(12)
 	if len(attachments) > 0 {
@@ -446,7 +458,7 @@ func buildMIMEMessage(item map[string]any, messageID string, attachments []outbo
 		writeHeaderLine(&buffer, "Content-Type", `multipart/mixed; boundary="`+boundary+`"`)
 		buffer.WriteString("\r\n")
 		buffer.WriteString("--" + boundary + "\r\n")
-		writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML)
+		writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML, remotePolicy)
 		for _, attachment := range attachments {
 			buffer.WriteString("--" + boundary + "\r\n")
 			contentType := mime.FormatMediaType(attachment.MIMEType, map[string]string{"name": attachment.Name})
@@ -459,24 +471,50 @@ func buildMIMEMessage(item map[string]any, messageID string, attachments []outbo
 		}
 		buffer.WriteString("--" + boundary + "--\r\n")
 	} else {
-		writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML)
+		writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML, remotePolicy)
 	}
 	return buffer.Bytes(), nil
 }
 
-func writeAlternativePart(buffer *bytes.Buffer, boundary, bodyText, bodyHTML string) {
+func encodeTextForCharset(text, charset string) ([]byte, string) {
+	charset = strings.ToLower(strings.TrimSpace(charset))
+	if charset == "" || charset == "utf-8" || charset == "utf8" || charset == "utf8mb4" {
+		return []byte(text), "UTF-8"
+	}
+	encoding, err := ianaindex.MIME.Encoding(charset)
+	if err != nil || encoding == nil {
+		return []byte(text), "UTF-8"
+	}
+	encoded, _, err := transform.Bytes(encoding.NewEncoder(), []byte(text))
+	if err != nil {
+		return []byte(text), "UTF-8"
+	}
+	return encoded, strings.ToUpper(charset)
+}
+
+func writePlainPart(buffer *bytes.Buffer, bodyText, charset string) {
+	encoded, label := encodeTextForCharset(bodyText, charset)
+	writeHeaderLine(buffer, "Content-Type", "text/plain; charset="+label)
+	writeHeaderLine(buffer, "Content-Transfer-Encoding", "base64")
+	buffer.WriteString("\r\n")
+	writeBase64Lines(buffer, encoded)
+}
+
+func writeAlternativePart(buffer *bytes.Buffer, boundary, bodyText, bodyHTML string, policy remotedomain.Effective) {
+	if policy.RichText == "never" {
+		writePlainPart(buffer, bodyText, policy.NonMIMECharset)
+		return
+	}
 	writeHeaderLine(buffer, "Content-Type", `multipart/alternative; boundary="`+boundary+`"`)
 	buffer.WriteString("\r\n")
 	buffer.WriteString("--" + boundary + "\r\n")
-	writeHeaderLine(buffer, "Content-Type", "text/plain; charset=UTF-8")
-	writeHeaderLine(buffer, "Content-Transfer-Encoding", "base64")
-	buffer.WriteString("\r\n")
-	writeBase64Lines(buffer, []byte(bodyText))
+	writePlainPart(buffer, bodyText, policy.NonMIMECharset)
 	buffer.WriteString("\r\n--" + boundary + "\r\n")
-	writeHeaderLine(buffer, "Content-Type", "text/html; charset=UTF-8")
+	htmlBytes, htmlLabel := encodeTextForCharset(bodyHTML, policy.MIMECharset)
+	writeHeaderLine(buffer, "Content-Type", "text/html; charset="+htmlLabel)
 	writeHeaderLine(buffer, "Content-Transfer-Encoding", "base64")
 	buffer.WriteString("\r\n")
-	writeBase64Lines(buffer, []byte(bodyHTML))
+	writeBase64Lines(buffer, htmlBytes)
 	buffer.WriteString("\r\n--" + boundary + "--\r\n")
 }
 

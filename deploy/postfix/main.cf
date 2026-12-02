@@ -16,7 +16,9 @@ alias_maps = hash:/etc/aliases
 alias_database = hash:/etc/aliases
 
 virtual_mailbox_domains = pgsql:/etc/postfix/pgsql-virtual-domains.cf
+relay_domains = pgsql:/etc/postfix/pgsql-relay-domains.cf
 virtual_mailbox_maps = pgsql:/etc/postfix/pgsql-virtual-mailbox.cf
+transport_maps = pgsql:/etc/postfix/pgsql-internal-relay.cf
 virtual_alias_maps = pgsql:/etc/postfix/pgsql-virtual-alias.cf
 virtual_alias_domains =
 virtual_mailbox_base = /var/vmail

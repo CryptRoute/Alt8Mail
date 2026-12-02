@@ -32,6 +32,8 @@ a8m_name_points_here() {
 }
 
 a8m_write_http_nginx() {
+  install -d -m 0755 /etc/nginx/conf.d
+  install -m 0644 "$A8M_SRC_DIR/deploy/nginx/a8m-client-ip.conf" /etc/nginx/conf.d/a8m-client-ip.conf
   cat >/etc/nginx/sites-available/a8m <<EOF
 server {
     listen 80;
@@ -51,6 +53,8 @@ EOF
 }
 
 a8m_render_https_nginx() {
+  install -d -m 0755 /etc/nginx/conf.d
+  install -m 0644 "$A8M_SRC_DIR/deploy/nginx/a8m-client-ip.conf" /etc/nginx/conf.d/a8m-client-ip.conf
   sed -e "s|@MAIL_HOSTNAME@|$A8M_MAIL_HOSTNAME|g" \
       -e "s|@DOMAIN@|$A8M_DOMAIN|g" \
       -e "s|@ADMIN_HOSTNAME@|$A8M_ADMIN_HOSTNAME|g" \

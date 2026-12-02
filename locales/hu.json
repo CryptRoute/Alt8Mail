@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 exportálási jelszó",
   "ui.settings.server-key-export-passphrase-help": "Használjon legalább 8 karaktert. Ezt a jelszót szükség lesz az importálás során, amikor a letöltött csomagot a böngészőjébe viszi.",
   "ui.settings.server-key-export-confirm": "Privát kulcs exportálása",
-  "ui.settings.server-key-export-downloaded": "Privát kulcs exportálva"
+  "ui.settings.server-key-export-downloaded": "Privát kulcs exportálva",
+  "mail.recall.title": "Visszahívás üzenet",
+  "mail.recall.body": "Visszahívja ezt az üzenetet a belső címzettektől? A külső címzettek esetében nem lehet visszahívni.",
+  "mail.recall.confirm": "Emlékezés",
+  "mail.recall.requested": "Visszahívás kérése",
+  "mail.recall.partial": "Részben befejezett felidézés",
+  "mail.recall.external": "Az üzenetek visszahívása csak a szervezetén belül küldött üzenetekre érhető el.",
+  "mail.recall.toast": "{count} postaláda visszahívva",
+  "mail.recall.toastPlural": "{count} postalládák visszahívva"
 }

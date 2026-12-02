@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"strings"
+	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/threatintel"
 )
 
@@ -94,5 +96,18 @@ func (s *Server) recordSecurityReport(ctx context.Context, user userRecord, mess
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.emitAnalytics(ctx, analytics.Event{
+		OccurredAt: time.Now().UTC(), TenantID: user.TenantID, EventClass: analytics.ClassSecurity,
+		EventType: "security.report.created", SourceSystem: "security_reports",
+		SourceID: "security-report:" + persistedID + ":created", Severity: analytics.SeverityMedium,
+		Outcome: analytics.OutcomeSuccess, ActorKind: analytics.ActorUser, ActorID: user.ID,
+		ActorEmail: user.Email, Domain: strings.ToLower(domainOf(senderEmail)),
+		MessageID: messageID, Attributes: map[string]string{
+			"reportId": persistedID, "reason": normalizeReportReason(reason),
+		},
+	})
+	return nil
 }

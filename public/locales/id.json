@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "Frasa sandi ekspor PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Gunakan setidaknya 8 karakter. Anda akan memerlukan frasa sandi ini saat mengimpor bundel yang diunduh ke browser Anda.",
   "ui.settings.server-key-export-confirm": "Ekspor kunci pribadi",
-  "ui.settings.server-key-export-downloaded": "Kunci pribadi diekspor"
+  "ui.settings.server-key-export-downloaded": "Kunci pribadi diekspor",
+  "mail.recall.title": "Pesan tarik kembali",
+  "mail.recall.body": "Ingin menarik kembali pesan ini dari penerima internal? Penerima eksternal tidak dapat ditarik kembali.",
+  "mail.recall.confirm": "Mengingat",
+  "mail.recall.requested": "Permintaan penarikan",
+  "mail.recall.partial": "Ingat sebagian telah selesai",
+  "mail.recall.external": "Penarikan hanya tersedia untuk pesan yang dikirim dalam organisasi Anda.",
+  "mail.recall.toast": "Kotak surat {count} ditarik kembali",
+  "mail.recall.toastPlural": "Kotak surat {count} ditarik"
 }

@@ -1441,6 +1441,8 @@
   "ui.calendar.require-approval-before-this-resource-is-booked": "[!! Ŕéɋúíŕé áþþŕóṽáļ ƀéƒóŕé ţĥíš ŕéšóúŕçé íš ƀóóķéð · · · · · · · · · !!]",
   "ui.calendar.approver-email": "[!! Áþþŕóṽéŕ éɱáíļ · · · !!]",
   "ui.calendar.rooms-and-resources-are-visible-only-in-your-acc": "[!! Ŕóóɱš áñð ŕéšóúŕçéš áŕé ṽíšíƀļé óñļý íñ ýóúŕ áççóúñţ. Ţĥéíŕ íñţéŕñáļ áððŕéššéš ñéṽéŕ ŕéçéíṽé éɱáíļ. · · · · · · · · · · · · · · · · · · !!]",
+  "ui.calendar.organization-resource": "[!! Óŕĝáñížáţíóñ · · · !!]",
+  "ui.calendar.organization-resources-are-managed-by-your-admin": "[!! Óŕĝáñížáţíóñ ŕéšóúŕçéš áŕé ɱáñáĝéð ƀý ýóúŕ áðɱíñíšţŕáţóŕ. Ŕéšóúŕçéš ýóú áðð šţáý íñ ýóúŕ áççóúñţ. Ţĥéíŕ íñţéŕñáļ áððŕéššéš ñéṽéŕ ŕéçéíṽé éɱáíļ. · · · · · · · · · · · · · · · · · · · · · · · · · · !!]",
   "ui.calendar.add-resource": "[!! Áðð ŕéšóúŕçé · · · !!]",
   "ui.calendar.pending-room-requests": "[!! Þéñðíñĝ ŕóóɱ ŕéɋúéšţš · · · · !!]",
   "ui.calendar.approve": "[!! Áþþŕóṽé · · · !!]",
@@ -5298,5 +5300,13 @@
   "ui.settings.server-key-export-passphrase": "[!! ÞĶÇŠ#12 éẋþóŕţ þáššþĥŕášé · · · · · !!]",
   "ui.settings.server-key-export-passphrase-help": "[!! Úšé áţ ļéášţ 8 çĥáŕáçţéŕš. Ýóú ŵíļļ ñééð ţĥíš þáššþĥŕášé ŵĥéñ íɱþóŕţíñĝ ţĥé ðóŵñļóáðéð ƀúñðļé íñţó ýóúŕ ƀŕóŵšéŕ. · · · · · · · · · · · · · · · · · · · · !!]",
   "ui.settings.server-key-export-confirm": "[!! Éẋþóŕţ þŕíṽáţé ķéý · · · · !!]",
-  "ui.settings.server-key-export-downloaded": "[!! Þŕíṽáţé ķéý éẋþóŕţéð · · · · !!]"
+  "ui.settings.server-key-export-downloaded": "[!! Þŕíṽáţé ķéý éẋþóŕţéð · · · · !!]",
+  "mail.recall.title": "[!! Ŕéçáļļ ɱéššáĝé · · · !!]",
+  "mail.recall.body": "[!! Ŕéçáļļ ţĥíš ɱéššáĝé ƒŕóɱ íñţéŕñáļ ŕéçíþíéñţš? Éẋţéŕñáļ ŕéçíþíéñţš çáññóţ ƀé ŕéçáļļéð. · · · · · · · · · · · · · · · !!]",
+  "mail.recall.confirm": "[!! Ŕéçáļļ · · · !!]",
+  "mail.recall.requested": "[!! Ŕéçáļļ ŕéɋúéšţéð · · · !!]",
+  "mail.recall.partial": "[!! Ŕéçáļļ þáŕţíáļļý çóɱþļéţéð · · · · · !!]",
+  "mail.recall.external": "[!! Ŕéçáļļ íš óñļý áṽáíļáƀļé ƒóŕ ɱéššáĝéš šéñţ ŵíţĥíñ ýóúŕ óŕĝáñížáţíóñ. · · · · · · · · · · · · !!]",
+  "mail.recall.toast": "[!! {count} ɱáíļƀóẋ ŕéçáļļéð · · · · · !!]",
+  "mail.recall.toastPlural": "[!! {count} ɱáíļƀóẋéš ŕéçáļļéð · · · · · !!]"
 }

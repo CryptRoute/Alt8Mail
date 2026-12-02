@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 )
 
 var queuePrefixPattern = regexp.MustCompile(`(?:[A-Za-z0-9_./-]+\[[0-9]+\]: )?([A-F0-9]{5,20}): `)
@@ -418,6 +420,9 @@ func (l *logIngestor) insert(ctx context.Context, event mailEvent) {
 	if err != nil {
 		return
 	}
+	if l.server.analytics != nil && strings.TrimSpace(event.TenantID) != "" {
+		_ = l.server.analytics.Emit(ctx, mailAnalyticsEvent(event, id))
+	}
 	l.server.hub.Broadcast("mail.event", map[string]any{
 		"id": id, "at": event.EventAt.UTC().Format(time.RFC3339), "queueId": event.QueueID,
 		"status": event.Status, "direction": event.Direction, "sender": event.Sender,
@@ -652,4 +657,44 @@ func (s *Server) handleLogSettingsSave(w http.ResponseWriter, r *http.Request, s
 	s.actorAudit(r, sess, "logs.settings_updated", "Mail event ingestion", "Updated log source and retention",
 		map[string]any{"source": body.Source, "retentionDays": body.RetentionDays})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func mailAnalyticsEvent(event mailEvent, id int64) analytics.Event {
+	eventType := "mail.delivered"
+	outcome := analytics.OutcomeSuccess
+	severity := analytics.SeverityInfo
+	switch strings.ToLower(strings.TrimSpace(event.Status)) {
+	case "deferred":
+		eventType, outcome, severity = "mail.deferred", analytics.OutcomeDeferred, analytics.SeverityLow
+	case "bounced", "expired":
+		eventType, outcome, severity = "mail.bounced", analytics.OutcomeFailure, analytics.SeverityMedium
+	case "rejected":
+		eventType, outcome, severity = "mail.rejected", analytics.OutcomeFailure, analytics.SeverityMedium
+	}
+	direction := strings.TrimSpace(event.Direction)
+	if direction == "" {
+		direction = "unknown"
+	}
+	recipientDomain := strings.TrimSpace(event.Domain)
+	if recipientDomain == "" {
+		recipientDomain = "unknown"
+	}
+	attrs := map[string]string{
+		"direction": direction, "recipientDomain": recipientDomain, "status": event.Status,
+	}
+	if eventType == "mail.bounced" {
+		attrs["bounceType"] = "unknown"
+	}
+	if eventType == "mail.rejected" {
+		attrs["reasonCode"] = firstNonEmpty(strings.TrimSpace(event.Detail), "unknown")
+	}
+	duration := event.Delay * 1000
+	return analytics.Event{
+		OccurredAt: event.EventAt, TenantID: event.TenantID, EventClass: analytics.ClassMail,
+		EventType: eventType, SourceSystem: "control.mail_events",
+		SourceID: "mail:" + strconv.FormatInt(id, 10), Severity: severity, Outcome: outcome,
+		ActorKind: analytics.ActorSystem, Domain: event.Domain, Mailbox: event.Recipient,
+		MessageID: event.MessageID, QueueID: event.QueueID, IP: event.ClientIP,
+		DurationMS: &duration, Bytes: &event.SizeBytes, Attributes: attrs,
+	}
 }

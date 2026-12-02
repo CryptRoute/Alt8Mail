@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase-help": "Använd minst 8 tecken. Du behöver denna passfras när du importerar den nedladdade filen till din webbläsare.",
   "ui.settings.server-key-export-confirm": "Exportera privat nyckel",
   "ui.settings.server-key-export-downloaded": "Privat nyckel exporterad",
-  "ui.compose.client-e2ee-attachment-note": "{count} bilaga(er) kommer att krypteras i den här webbläsaren med meddelandet · max {limit}."
+  "ui.compose.client-e2ee-attachment-note": "{count} bilaga(er) kommer att krypteras i den här webbläsaren med meddelandet · max {limit}.",
+  "mail.recall.title": "Återkalla meddelande",
+  "mail.recall.body": "Återkalla det här meddelandet från interna mottagare? Externa mottagare kan inte återkallas.",
+  "mail.recall.confirm": "Återkalla",
+  "mail.recall.requested": "Återkallelse begärd",
+  "mail.recall.partial": "Återkalla delvis slutförd",
+  "mail.recall.external": "Återkallning är endast tillgänglig för meddelanden som skickats inom din organisation.",
+  "mail.recall.toast": "{count} brevlåda återkallad",
+  "mail.recall.toastPlural": "{count} brevlådor återkallade"
 }

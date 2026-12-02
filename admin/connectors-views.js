@@ -436,7 +436,7 @@ function paintConnectorWizard() {
   panel.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${connectorWizardSteps().map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${connectorWizardStepPanel()}</div></div>`;
   const last = wizard.step === connectorWizardSteps().length - 1;
   foot.innerHTML = `<button class="btn secondary" type="button" data-connector-wizard-cancel>Cancel</button><span class="spacer"></span>${wizard.step > 0 ? `<button class="btn secondary" type="button" data-connector-wizard-back>Back</button>` : ""}${last ? `<button class="btn primary" type="button" data-connector-wizard-save>${wizard.id ? "Save connector" : "Create connector"}</button>` : `<button class="btn primary" type="button" data-connector-wizard-next>Next</button>`}`;
-  $("[data-connector-wizard-cancel]")?.addEventListener("click", closeModal);
+  $("[data-connector-wizard-cancel]")?.addEventListener("click", () => closeModal());
   $("[data-connector-wizard-back]")?.addEventListener("click", () => { syncConnectorWizardFromDOM(); wizard.step = Math.max(0, wizard.step - 1); paintConnectorWizard(); });
   $("[data-connector-wizard-next]")?.addEventListener("click", () => {
     syncConnectorWizardFromDOM();

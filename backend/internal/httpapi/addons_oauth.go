@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/CryptRoute/Alt8Mail/backend/internal/addonoauth"
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 )
 
 const (
@@ -472,11 +473,19 @@ func (s *Server) slackAddonWebhook(w http.ResponseWriter, r *http.Request) {
 	if eventType == "" {
 		eventType = envelope.Type
 	}
+	eventID := newID("aev")
 	_, _ = s.store.DB.Exec(r.Context(), `
 		INSERT INTO addon_events (id, tenant_id, addon_id, connection_id, provider_event_id, event_type, payload)
 		VALUES ($1,$2,'slack',$3,$4,$5,$6)
 		ON CONFLICT DO NOTHING
-	`, newID("aev"), tenantID, connectionID, envelope.EventID, eventType, body)
+	`, eventID, tenantID, connectionID, envelope.EventID, eventType, body)
+	s.emitAnalytics(r.Context(), analytics.Event{
+		OccurredAt: time.Now().UTC(), TenantID: tenantID, EventClass: analytics.ClassAddon,
+		EventType: "addon.event", SourceSystem: "addon_events",
+		SourceID: "addon:slack:" + firstNonEmpty(strings.TrimSpace(envelope.EventID), eventID),
+		Severity: analytics.SeverityInfo, Outcome: analytics.OutcomeSuccess, ActorKind: analytics.ActorSystem,
+		Attributes: map[string]string{"addonId": "slack", "eventType": eventType},
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -7,12 +7,15 @@ let userPageState = null;
 async function renderUserPage(id) {
   loading("User");
   try {
-    const [detail, signatures, vacation, delegates, candidates] = await Promise.all([
+    const [detail, signatures, vacation, delegates, candidates, mailActivity, adminAudit, signIns] = await Promise.all([
       api("users/" + encodeURIComponent(id)),
       api("users/" + encodeURIComponent(id) + "/signatures"),
       api("users/" + encodeURIComponent(id) + "/vacation"),
       api("users/" + encodeURIComponent(id) + "/delegates"),
-      loadUserPageCandidates()
+      loadUserPageCandidates(),
+      api("users/" + encodeURIComponent(id) + "/mail-activity?days=14").catch(() => null),
+      api("users/" + encodeURIComponent(id) + "/audit?limit=20").catch(() => ({ entries: [] })),
+      api("users/" + encodeURIComponent(id) + "/sign-in-history?limit=20").catch(() => ({ entries: [] }))
     ]);
     const user = detail.user;
     userPageState = {
@@ -25,7 +28,10 @@ async function renderUserPage(id) {
       groupDelegates: delegates.groupDelegates || [],
       delegations: delegates.delegations || [],
       candidates: candidates.users || [],
-      groupCandidates: candidates.groups || []
+      groupCandidates: candidates.groups || [],
+      mailActivity: mailActivity || { series: [], recent: [], inbound: 0, outbound: 0, delivered: 0, failed: 0, deliveryRate: 100, storage: { usedBytes: user.usedBytes, quotaBytes: user.quotaBytes } },
+      adminAudit: adminAudit.entries || [],
+      signIns: signIns.entries || []
     };
     try {
       const identityData = await api("users/" + encodeURIComponent(id) + "/identity-signatures");
@@ -55,24 +61,28 @@ async function loadUserPageCandidates() {
   return { users: state.userCandidates, groups: state.groupCandidates };
 }
 
-function renderUserPageShell() {
+function renderUserPageShell(activeTab) {
   const data = userPageState;
   if (!data) return;
+  if (activeTab) data.activeUserTab = activeTab;
   const user = data.user;
   const status = user.deletedAt ? "deleted" : user.status;
+  const activity = data.mailActivity || {};
+  const storage = activity.storage || { usedBytes: user.usedBytes, quotaBytes: user.quotaBytes };
+  const usedPercent = Number(storage.quotaBytes) > 0 ? Math.round((Number(storage.usedBytes) / Number(storage.quotaBytes)) * 100) : 0;
   $("#viewRoot").innerHTML = `
-    <div class="view-head user-page-head">
-      <div class="user-page-identity">
-        <button class="icon-button user-page-back" data-action="back-users" aria-label="Back to users"><span aria-hidden="true">←</span></button>
-        <span class="avatar user-page-avatar" style="background:${esc(user.color || "#34557a")}">${esc(user.initials || initials(user.name))}</span>
-        <div class="user-page-title">
-          <div class="user-page-eyebrow">User account</div>
-          <h1>${esc(user.name)}</h1>
-          <p>${esc(user.email)} · ${esc(roleLabel(user.role))}</p>
-          <div class="user-page-badges">${badge(status)}${user.mfaEnabled ? `<span class="badge system">${icon("shield")} MFA</span>` : `<span class="badge neutral">MFA not enrolled</span>`}${user.isSystemAdmin ? `<span class="badge system">System administrator</span>` : ""}${user.forcePasswordChange ? `<span class="badge pending">Password change required</span>` : ""}</div>
+    <div class="user-head">
+      <div class="user-head-identity">
+        <button class="btn secondary small user-page-back" data-action="back-users" title="Back to users" aria-label="Back to users">${icon("chevron-left")}<span>Back</span></button>
+        <span class="avatar lg user-page-avatar-icon">${icon("user", "user-glyph")}</span>
+        <div>
+          <div class="eyebrow">User account</div>
+          <h1 class="page-title">${esc(user.name)}</h1>
+          <p class="page-sub">${esc(user.email)} <span class="sep">·</span> ${esc(roleLabel(user.role))}${user.orgUnitName ? ` <span class="sep">·</span> ${esc(user.orgUnitName)}` : ""}</p>
+          <div class="user-status-line">${badge(status)}${user.mfaEnabled ? `<span class="badge system">${icon("shield")} MFA</span>` : `<span class="badge neutral">MFA not enrolled</span>`}${user.isSystemAdmin ? `<span class="badge system">System administrator</span>` : ""}${user.forcePasswordChange ? `<span class="badge pending">Password change required</span>` : ""}</div>
         </div>
       </div>
-      <div class="view-actions">
+      <div class="head-actions">
         ${can("users.update") && status !== "deleted" ? `<button class="btn secondary" data-user-page-action="edit">${icon("sliders")}Edit profile</button>` : ""}
         ${can("users.reset_password") ? `<button class="btn secondary" data-user-page-action="reset-password">${icon("key")}Reset password</button>` : ""}
         ${can("users.update") && status !== "deleted" ? `<button class="btn ${status === "active" ? "secondary" : "primary"}" data-user-page-action="${status === "active" ? "suspend" : "activate"}">${icon(status === "active" ? "pause" : "play")}${status === "active" ? "Suspend" : "Activate"}</button>` : ""}
@@ -81,6 +91,32 @@ function renderUserPageShell() {
         ${can("users.delete") && status === "deleted" ? `<button class="btn primary" data-user-page-action="restore">${icon("refresh")}Restore account</button>` : ""}
       </div>
     </div>
+    <p class="page-purpose">${icon("info", "icon-sm")}<span>Account settings, mailbox activity, sign-ins and audit for this user.</span></p>
+
+    <div class="user-kpis">
+      <div class="user-kpi"><span class="metric-kicker">Inbound · 14d</span><strong>${Number(activity.inbound || 0).toLocaleString()}</strong><span class="metric-foot">Messages received</span></div>
+      <div class="user-kpi"><span class="metric-kicker">Outbound · 14d</span><strong>${Number(activity.outbound || 0).toLocaleString()}</strong><span class="metric-foot">Messages sent</span></div>
+      <div class="user-kpi"><span class="metric-kicker">Delivered</span><strong>${Number(activity.deliveryRate ?? 100).toFixed(1)}%</strong><span class="metric-foot">${Number(activity.failed || 0).toLocaleString()} failed</span></div>
+      <div class="user-kpi"><span class="metric-kicker">Storage</span><strong>${usedPercent}%</strong><span class="metric-foot">${esc(formatBytes(storage.usedBytes))} of ${esc(formatBytes(storage.quotaBytes))}</span></div>
+    </div>
+
+    <div class="user-dash-grid">
+      <section class="user-panel">
+        <div class="widget-head"><div><h2>Mail activity</h2><span class="widget-note">Inbound and outbound · last 14 days</span></div><a class="link-action" href="#/trace">Open trace ${icon("chevron-right", "icon-sm")}</a></div>
+        ${userActivityChart(activity)}
+      </section>
+      <section class="user-panel">
+        <div class="widget-head"><div><h2>Mailbox</h2><span class="widget-note">Account</span></div><a class="link-action" href="#/policies">Tenant policy ${icon("chevron-right", "icon-sm")}</a></div>
+        <dl class="detail-list">
+          <div><dt>Quota</dt><dd>${esc(formatBytes(storage.usedBytes))} of ${esc(formatBytes(storage.quotaBytes))}</dd></div>
+          <div><dt>Mailbox</dt><dd>${user.mailboxStatus === "ready" ? "Provisioned" : user.mailboxStatus === "error" ? "Error" : "Provisioning"}</dd></div>
+          <div><dt>Aliases</dt><dd>${(user.aliases || []).length}</dd></div>
+          <div><dt>Groups</dt><dd>${(user.groups || []).length}</dd></div>
+          <div><dt>Last sign-in</dt><dd>${user.lastLoginAt ? relativeTime(user.lastLoginAt) : "Never"}</dd></div>
+        </dl>
+      </section>
+    </div>
+
     <div class="user-page-grid">
       <aside class="card user-page-summary">
         <div class="user-page-summary-head">${icon("mail")}<div><b>${esc(user.email)}</b><small>Primary mailbox</small></div></div>
@@ -102,21 +138,65 @@ function renderUserPageShell() {
       <section class="card user-page-main">
         <div class="tabs user-page-tabs" role="tablist">
           <button class="active" data-user-page-tab="overview" role="tab">Overview</button>
-          <button data-user-page-tab="mailbox" role="tab">Mailbox</button>
+          <button data-user-page-tab="mail" role="tab">Mail activity</button>
+          <button data-user-page-tab="mailbox" role="tab">Settings</button>
           <button data-user-page-tab="delegates" role="tab">Delegates</button>
-          <button data-user-page-tab="security" role="tab">Security</button>
-          <button data-user-page-tab="activity" role="tab">Activity</button>
+          <button data-user-page-tab="license-seat" role="tab">License seat</button>
+          <button data-user-page-tab="security" role="tab">Security &amp; audit</button>
         </div>
         <div class="user-page-panels">
           <section class="tab-panel active" data-user-page-panel="overview">${userPageOverview(user)}</section>
+          <section class="tab-panel" data-user-page-panel="mail">${userPageMailActivity(data)}</section>
           <section class="tab-panel" data-user-page-panel="mailbox">${userPageMailbox(data)}</section>
           <section class="tab-panel" data-user-page-panel="delegates">${userPageDelegates(data)}</section>
-          <section class="tab-panel" data-user-page-panel="security">${userPageSecurity(user)}</section>
-          <section class="tab-panel" data-user-page-panel="activity"><div id="userPageSessions"><div class="empty-mini">Loading sessions…</div></div></section>
+          <section class="tab-panel" data-user-page-panel="license-seat">${userPageLicenseSeat(data)}</section>
+          <section class="tab-panel" data-user-page-panel="security">${userPageSecurityAudit(data)}</section>
         </div>
       </section>
     </div>`;
   bindUserPage();
+  if (data.activeUserTab) activateUserPageTab(data.activeUserTab);
+}
+
+function userActivityChart(activity) {
+  const series = Array.isArray(activity.series) ? activity.series : [];
+  if (!series.length) {
+    return `<div class="empty-mini">No mail events for this user in the selected period.</div>`;
+  }
+  const max = Math.max(...series.map((day) => Math.max(Number(day.inbound || 0), Number(day.outbound || 0))), 1);
+  const bars = series.map((day) => {
+    const label = `${day.date}: ${Number(day.inbound || 0)} inbound, ${Number(day.outbound || 0)} outbound`;
+    return `<div class="user-bar-group" title="${esc(label)}"><span class="user-bar in" style="height:${(Number(day.inbound || 0) / max) * 100}%"></span><span class="user-bar out" style="height:${(Number(day.outbound || 0) / max) * 100}%"></span></div>`;
+  }).join("");
+  return `<div class="chart-summary"><div class="chart-metric"><span class="chart-metric-label">Inbound</span><span class="chart-metric-value">${Number(activity.inbound || 0).toLocaleString()}</span></div><div class="chart-metric"><span class="chart-metric-label">Outbound</span><span class="chart-metric-value">${Number(activity.outbound || 0).toLocaleString()}</span></div><div class="chart-legend"><span class="legend-item"><span class="legend-swatch"></span>Inbound</span><span class="legend-item"><span class="legend-swatch outbound"></span>Outbound</span></div></div><div class="user-chart" role="img" aria-label="Inbound and outbound mail volume for the last 14 days">${bars}</div><div class="user-chart-axis"><span>14 days ago</span><span>Today</span></div>`;
+}
+
+function userPageMailActivity(data) {
+  const activity = data.mailActivity || {};
+  const rows = Array.isArray(activity.recent) ? activity.recent : [];
+  return `<div class="section--first">
+    <div class="section-head"><h2>Message log</h2><span class="section-note">Inbound and outbound · last 14 days</span><div class="section-actions"><a class="link-action" href="#/trace">Open trace ${icon("chevron-right", "icon-sm")}</a></div></div>
+    ${rows.length ? `<div class="table-wrap"><table class="table mini-table" aria-label="User message log"><thead><tr><th>Direction</th><th>Subject</th><th>Correspondent</th><th>Status</th><th>Time</th></tr></thead><tbody>${rows.map((row) => {
+      const inbound = row.direction === "inbound";
+      const direction = inbound ? "Inbound" : row.direction === "outbound" ? "Outbound" : row.direction;
+      const other = inbound ? row.sender : row.recipient;
+      return `<tr><td><span class="badge ${inbound ? "neutral" : "system"}">${esc(direction)}</span></td><td>${esc(row.subject || "(no subject)")}</td><td class="mono">${esc(other || "—")}</td><td><span class="status ${row.status === "sent" || row.status === "received" ? "good" : row.status === "deferred" ? "warn" : "danger"}"><span class="dot ${row.status === "sent" || row.status === "received" ? "good" : row.status === "deferred" ? "warn" : "danger"}"></span>${esc(row.status)}</span></td><td class="mono">${esc(formatDate(row.eventAt, { time: true }))}</td></tr>`;
+    }).join("")}</tbody></table></div>` : `<div class="empty">${icon("mail")}<h3>No mail activity</h3><p>This mailbox has no captured inbound or outbound events in the selected period.</p></div>`}
+  </div>`;
+}
+
+function userPageSecurityAudit(data) {
+  const user = data.user;
+  const signIns = Array.isArray(data.signIns) ? data.signIns : [];
+  const audit = Array.isArray(data.adminAudit) ? data.adminAudit : [];
+  return `${userPageSecurity(user)}
+    <div class="section"><div class="section-head"><h2>Sign-in history</h2><span class="section-note">Successful sign-ins</span></div>
+      ${signIns.length ? `<div class="mini-table-wrap"><table class="mini-table" aria-label="Sign-in history"><thead><tr><th>Time</th><th>Device</th><th>Location</th><th>IP</th><th>Result</th></tr></thead><tbody>${signIns.map((entry) => `<tr><td class="mono">${esc(formatDate(entry.createdAt, { time: true }))}</td><td>${esc(entry.device || "Unknown device")}</td><td class="muted">${esc(entry.location?.label || "Unavailable")}</td><td class="mono">${esc(entry.ip || "—")}</td><td><span class="status good"><span class="dot good"></span>Allowed</span></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-mini">No sign-in history recorded for this user.</div>`}
+    </div>
+    <div class="section"><div class="section-head"><h2>Administrator activity</h2><span class="section-note">This user</span></div>
+      ${audit.length ? `<ol class="activity-list wide">${audit.map((entry) => `<li class="activity-item"><span class="activity-time">${esc(relativeTime(entry.createdAt))}</span><span class="activity-text"><b>${esc(entry.actor || "System")}</b> ${esc(entry.detail || entry.action)}<span class="activity-target">${esc(entry.target || "—")}</span></span></li>`).join("")}</ol>` : `<div class="empty-mini">No administrator activity recorded for this user.</div>`}
+    </div>
+    <div class="section"><div class="section-head"><h2>Active sessions</h2></div><div id="userPageSessions"><div class="empty-mini">Loading sessions…</div></div></div>`;
 }
 
 function userPageOverview(user) {
@@ -215,13 +295,55 @@ function userPageSecurity(user) {
     </div>`;
 }
 
+function activateUserPageTab(name) {
+  $$("[data-user-page-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.userPageTab === name));
+  $$("[data-user-page-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.userPagePanel === name));
+}
+
+function userPageLicenseSeat(data) {
+  const seat = data.user?.licenseSeat || {};
+  const enabled = seat.enabled === true;
+  const exempt = seat.exempt === true;
+  const assigned = seat.assigned === true;
+  const active = seat.active === true && (assigned || exempt);
+  const limit = Number(seat.seatLimit || 0);
+  const used = Number(seat.usedSeats || 0);
+  const remaining = Number(seat.remainingSeats ?? Math.max(limit - used, 0));
+  const stateLabel = !enabled ? "Community Edition" : exempt ? "Reserved mailbox" : assigned ? "Seat assigned" : "Community feature set";
+  const stateTone = active ? "active" : enabled && !exempt ? "pending" : "neutral";
+  const copy = !enabled
+    ? "License seats unlock paid Business and Enterprise capabilities. This deployment has no active paid license, so everyone uses the Community feature set."
+    : exempt
+      ? "This operational mailbox always receives licensed benefits without consuming an assignable seat. It cannot be assigned or revoked."
+      : assigned
+        ? "Paid capabilities included in the active license are unlocked for this user. Revoke the seat to return the account to the Community feature set."
+        : "This user falls back to the Community feature set. Assign a seat to unlock the paid capabilities included in the active license.";
+  const capacity = limit > 0 ? `${used} / ${limit}` : `${used} / ∞`;
+  return `<div class="section--first license-seat-panel">
+    <div class="section-head"><h2>License seat</h2><span class="badge ${stateTone}">${icon(active ? "check" : "info")}${esc(stateLabel)}</span></div>
+    <p class="muted" style="margin:0 0 14px;max-width:68ch">${esc(copy)}</p>
+    <div class="detail-list">
+      <div class="detail-row"><span>License edition</span><b>${esc(state.license?.editionLabel || "Community Edition")}</b></div>
+      <div class="detail-row"><span>Seat status</span><b>${esc(stateLabel)}</b></div>
+      <div class="detail-row"><span>Seats assigned</span><b>${esc(capacity)}</b></div>
+      ${assigned && seat.assignedAt ? `<div class="detail-row"><span>Assigned</span><b>${esc(formatDate(seat.assignedAt, { time: true }))}</b></div>` : ""}
+      ${assigned && remaining >= 0 && limit > 0 ? `<div class="detail-row"><span>Remaining</span><b>${remaining} seat${remaining === 1 ? "" : "s"}</b></div>` : ""}
+    </div>
+    ${enabled && !exempt && data.user?.deletedAt == null ? `<div class="license-seat-actions">
+      ${assigned
+        ? `<button class="btn secondary" data-user-page-action="revoke-seat"${can("users.update") ? "" : " disabled"}>${icon("minus")}Revoke seat</button>`
+        : `<button class="btn primary" data-user-page-action="assign-seat"${can("users.update") && (limit <= 0 || remaining > 0) ? "" : " disabled"}>${icon("plus")}Assign seat</button>`}
+      <small class="muted">${limit > 0 && remaining <= 0 && !assigned ? "All seats are assigned. Revoke a seat elsewhere or upgrade the license." : "Seat changes take effect on the user's next request. Reserved operational mailboxes are never charged a seat."}</small>
+    </div>` : ""}
+  </div>`;
+}
+
 function bindUserPage() {
   const user = userPageState?.user;
   if (!user) return;
   $$("[data-user-page-tab]").forEach((button) => button.addEventListener("click", () => {
-    $$("[data-user-page-tab]").forEach((tab) => tab.classList.toggle("active", tab === button));
-    $$("[data-user-page-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.userPagePanel === button.dataset.userPageTab));
-    if (button.dataset.userPageTab === "activity") loadUserPageSessions(user.id);
+    activateUserPageTab(button.dataset.userPageTab);
+    if (button.dataset.userPageTab === "security") loadUserPageSessions(user.id);
   }));
   $$("[data-user-page-action]").forEach((button) => button.addEventListener("click", () => userPageAction(button.dataset.userPageAction)));
   $("#userPageAliasForm")?.addEventListener("submit", async (event) => {
@@ -339,8 +461,7 @@ async function userPageAction(action) {
   if (action === "edit") { state.drawerUser = user; return editUserModal(user); }
   if (action === "assign-role") { state.assignmentUser = user; return assignRoleModal(user); }
   if (action === "reset-password") {
-    await resetPasswordModal(user.id);
-    if (state.view === "user-detail") await renderUserPage(user.id);
+    await resetPasswordModal(user.id, user);
     return;
   }
   if (action === "reset-mfa") {
@@ -370,6 +491,26 @@ async function userPageAction(action) {
   if (action === "suspend" || action === "activate") {
     await toggleUserStatus(user.id, action);
     await renderUserPage(user.id);
+    return;
+  }
+  if (action === "assign-seat") {
+    if (!(await confirmDialog("Assign license seat", `${user.name} will unlock the paid capabilities included in this license.`, "Assign seat"))) return;
+    try {
+      const result = await api(`users/${encodeURIComponent(user.id)}/seat`, { method: "PUT" });
+      user.licenseSeat = result.seat || { ...(user.licenseSeat || {}), assigned: true, active: true, reason: "assigned" };
+      toast("License seat assigned");
+      renderUserPageShell("license-seat");
+    } catch (error) { showError(error); }
+    return;
+  }
+  if (action === "revoke-seat") {
+    if (!(await confirmDialog("Revoke license seat", `${user.name} will fall back to the Community feature set until a seat is assigned again.`, "Revoke seat"))) return;
+    try {
+      const result = await api(`users/${encodeURIComponent(user.id)}/seat`, { method: "DELETE" });
+      user.licenseSeat = result.seat || { ...(user.licenseSeat || {}), assigned: false, active: false, reason: "unassigned" };
+      toast("License seat revoked");
+      renderUserPageShell("license-seat");
+    } catch (error) { showError(error); }
   }
 }
 

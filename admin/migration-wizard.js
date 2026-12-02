@@ -35,7 +35,9 @@ async function openMigrationWizard(resume = null) {
 function showMigrationWizardModal() {
   openModal({
     title: "New migration", subtitle: "Move mailboxes into Alt8Mail with resumable batches.",
-    wide: true, body: `<div id="migrationWizardPanel"></div>`, footer: `<div id="migrationWizardFoot"></div>`
+    iconName: "refresh", wide: true, body: `<div id="migrationWizardPanel"></div>`,
+    footer: `<div id="migrationWizardFoot"></div>`,
+    onMinimize: migrationWizardMinimize
   });
   renderMigrationWizard();
 }
@@ -47,7 +49,7 @@ function renderMigrationWizard() {
   if (!wizard || !panel || !foot) return;
   const steps = migrationWizardSteps();
   panel.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${steps.map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${migrationWizardStepPanel()}${wizard.error ? `<div class="wizard-error">${esc(wizard.error)}</div>` : ""}</div></div>`;
-  foot.innerHTML = `<button class="btn secondary" type="button" data-mw-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-mw-next>${wizard.step === steps.length - 1 ? "Create migration" : "Next"}</button>`;
+  foot.innerHTML = `<button class="btn secondary" type="button" data-mw-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Save &amp; close</button><button class="btn primary" type="button" data-mw-next>${wizard.step === steps.length - 1 ? "Create migration" : "Next"}</button>`;
   $("[data-mw-back]")?.addEventListener("click", () => { migrationWizardCapture(); if (migrationState.wizard.step > 0) migrationState.wizard.step -= 1; migrationState.wizard.error = ""; renderMigrationWizard(); });
   $("[data-mw-next]")?.addEventListener("click", async () => {
     migrationWizardCapture();
@@ -67,6 +69,13 @@ function renderMigrationWizard() {
     renderMigrationWizard();
   }));
   bindMigrationWizardStep();
+  $("#migrationWizardPanel")?.addEventListener("input", migrationWizardSchedulePersist);
+  $("#migrationWizardPanel")?.addEventListener("change", migrationWizardSchedulePersist);
+  $("[data-modal-close]", foot)?.addEventListener("click", () => {
+    migrationWizardPersist();
+    setTimeout(() => { if (!document.querySelector(".modal-window")) renderMigration(); }, 30);
+  });
+  migrationWizardSchedulePersist();
   const focus = $(".wizard-panel input, .wizard-panel select, .wizard-panel textarea");
   if (focus) setTimeout(() => focus.focus(), 30);
 }
@@ -280,8 +289,9 @@ function bindMigrationWizardStep() {
       migrationState.wizard = wizard;
       wizard.endpointId = saved.id;
       try { const data = await api("migration/endpoints"); migrationState.endpoints = data.endpoints || []; } catch { /* keep existing */ }
-      showMigrationWizardModal();
-    });
+      renderMigrationWizard();
+      migrationWizardSchedulePersist();
+    }, { stack: true });
   });
   $("[data-mw-add-row]")?.addEventListener("click", () => {
     migrationWizardCapture();
@@ -425,6 +435,7 @@ async function submitMigrationWizard() {
   };
   try {
     const result = await api("migration/batches", { method: "POST", body });
+    migrationWizardClearDraft();
     closeModal();
     toast("Migration batch created");
     migrationState.tab = "batches";
@@ -436,4 +447,78 @@ async function submitMigrationWizard() {
     migrationState.wizard.error = error.message || "Could not create the migration batch.";
     renderMigrationWizard();
   }
+}
+
+
+/* ---------- resumable migration draft ---------- */
+
+const MIGRATION_DRAFT_KEY = "a8m_migration_wizard_draft";
+let migrationPersistTimer = null;
+
+function migrationWizardDraftSafe() {
+  try { return localStorage.getItem(MIGRATION_DRAFT_KEY); } catch { return null; }
+}
+
+function migrationWizardLoadDraft() {
+  try {
+    const raw = migrationWizardDraftSafe();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.wizard) return null;
+    const activeTenantId = state.activeTenant?.id || "";
+    if (parsed.tenantId && activeTenantId && parsed.tenantId !== activeTenantId) return null;
+    return parsed;
+  } catch { return null; }
+}
+
+function migrationWizardClearDraft() {
+  try { localStorage.removeItem(MIGRATION_DRAFT_KEY); } catch { /* private mode */ }
+  document.getElementById("migrationDraftDock")?.remove();
+}
+
+function migrationWizardSchedulePersist() {
+  clearTimeout(migrationPersistTimer);
+  migrationPersistTimer = setTimeout(migrationWizardPersist, 220);
+}
+
+function migrationWizardPersist() {
+  const wizard = migrationState.wizard;
+  if (!wizard || !$("#migrationWizardPanel")) return;
+  migrationWizardCapture();
+  if (!wizard.name && !wizard.endpointId && !(wizard.rows || []).length && Number(wizard.step) === 0) return;
+  const clean = JSON.parse(JSON.stringify(wizard));
+  clean.rows = (clean.rows || []).map((row) => ({ ...row, password: "" }));
+  try {
+    localStorage.setItem(MIGRATION_DRAFT_KEY, JSON.stringify({ wizard: clean, tenantId: state.activeTenant?.id || "", savedAt: new Date().toISOString() }));
+  } catch { /* storage unavailable; the in-memory wizard still works */ }
+}
+
+function migrationWizardMinimize() {
+  migrationWizardPersist();
+  closeModal();
+  renderMigrationDraftDock();
+  if (typeof toast === "function") toast("Migration draft saved · resume it from the dock or page");
+}
+
+function renderMigrationDraftDock() {
+  document.getElementById("migrationDraftDock")?.remove();
+  const draft = migrationWizardLoadDraft();
+  if (!draft) return;
+  const wizard = draft.wizard;
+  const step = Number(wizard.step) || 0;
+  const stepName = migrationWizardSteps()[step] || "Draft";
+  const dock = document.createElement("div");
+  dock.id = "migrationDraftDock";
+  dock.className = "add-user-dock migration-dock";
+  dock.setAttribute("role", "status");
+  dock.innerHTML = `<span class="dock-icon">${icon("refresh")}</span><span class="dock-copy"><b>${esc(wizard.name || "Migration draft")}</b><small>New migration · ${esc(stepName)} · saved</small></span><button class="btn small primary" type="button" data-migration-draft-dock-resume>Resume</button><button class="icon-btn" type="button" data-migration-draft-dock-discard aria-label="Discard migration draft">${icon("x")}</button>`;
+  document.body.appendChild(dock);
+  dock.querySelector("[data-migration-draft-dock-resume]")?.addEventListener("click", () => {
+    dock.remove();
+    openMigrationWizard(draft.wizard);
+  });
+  dock.querySelector("[data-migration-draft-dock-discard]")?.addEventListener("click", () => {
+    migrationWizardClearDraft();
+    dock.remove();
+  });
 }

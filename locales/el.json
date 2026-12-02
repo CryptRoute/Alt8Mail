@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "Κωδικός εξαγωγής PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Χρησιμοποιήστε τουλάχιστον 8 χαρακτήρες. Θα χρειαστείτε αυτόν τον κωδικό κατά την εισαγωγή του κατεβασμένου αρχείου στο πρόγραμμα περιήγησής σας.",
   "ui.settings.server-key-export-confirm": "Εξαγωγή ιδιωτικού κλειδιού",
-  "ui.settings.server-key-export-downloaded": "Το ιδιωτικό κλειδί εξάχθηκε"
+  "ui.settings.server-key-export-downloaded": "Το ιδιωτικό κλειδί εξάχθηκε",
+  "mail.recall.title": "Μήνυμα ανάκλησης",
+  "mail.recall.body": "Να ανακληθεί αυτό το μήνυμα από εσωτερικούς παραλήπτες; Οι εξωτερικοί παραλήπτες δεν μπορούν να ανακληθούν.",
+  "mail.recall.confirm": "Υπενθύμιση",
+  "mail.recall.requested": "Ανακλήθηκε αίτημα",
+  "mail.recall.partial": "Ανάκληση μερικώς ολοκληρωμένη",
+  "mail.recall.external": "Η ανάκληση είναι διαθέσιμη μόνο για μηνύματα που έχουν σταλεί εντός του οργανισμού σας.",
+  "mail.recall.toast": "Ο φάκελος εισερχομένων {count} ανακαλέστηκε",
+  "mail.recall.toastPlural": "Τα γραμματοκιβώτια {count} ανακλήθηκαν"
 }

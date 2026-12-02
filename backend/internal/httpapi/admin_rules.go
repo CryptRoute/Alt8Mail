@@ -22,16 +22,16 @@ const ruleSelectColumns = `
 	COALESCE(created_by::text, ''), COALESCE(updated_by::text, ''), created_at, updated_at`
 
 func (s *Server) registerAdminRuleRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /mail-flow/rules", s.adminRequirePermission("mailflow.read", s.adminListMailFlowRules))
-	mux.HandleFunc("POST /mail-flow/rules", s.adminRequirePermission("mailflow.manage", s.adminCreateMailFlowRule))
-	mux.HandleFunc("POST /mail-flow/rules/validate", s.adminRequirePermission("mailflow.manage", s.adminValidateMailFlowRule))
-	mux.HandleFunc("GET /mail-flow/rules/{id}", s.adminRequirePermission("mailflow.read", s.adminGetMailFlowRule))
-	mux.HandleFunc("PATCH /mail-flow/rules/{id}", s.adminRequirePermission("mailflow.manage", s.adminUpdateMailFlowRule))
-	mux.HandleFunc("DELETE /mail-flow/rules/{id}", s.adminRequirePermission("mailflow.manage", s.adminDeleteMailFlowRule))
-	mux.HandleFunc("POST /mail-flow/rules/{id}/duplicate", s.adminRequirePermission("mailflow.manage", s.adminDuplicateMailFlowRule))
-	mux.HandleFunc("POST /mail-flow/rules/{id}/move", s.adminRequirePermission("mailflow.manage", s.adminMoveMailFlowRule))
-	mux.HandleFunc("POST /mail-flow/rules/{id}/dry-run", s.adminRequirePermission("mailflow.manage", s.adminDryRunMailFlowRule))
-	mux.HandleFunc("GET /mail-flow/rules/{id}/runs", s.adminRequirePermission("mailflow.read", s.adminMailFlowRuleRuns))
+	s.paidAdminRoute(mux, "GET /mail-flow/rules", "mailflow.read", FeatureTransportRules, s.adminListMailFlowRules)
+	s.paidAdminRoute(mux, "POST /mail-flow/rules", "mailflow.manage", FeatureTransportRules, s.adminCreateMailFlowRule)
+	s.paidAdminRoute(mux, "POST /mail-flow/rules/validate", "mailflow.manage", FeatureTransportRules, s.adminValidateMailFlowRule)
+	s.paidAdminRoute(mux, "GET /mail-flow/rules/{id}", "mailflow.read", FeatureTransportRules, s.adminGetMailFlowRule)
+	s.paidAdminRoute(mux, "PATCH /mail-flow/rules/{id}", "mailflow.manage", FeatureTransportRules, s.adminUpdateMailFlowRule)
+	s.paidAdminRoute(mux, "DELETE /mail-flow/rules/{id}", "mailflow.manage", FeatureTransportRules, s.adminDeleteMailFlowRule)
+	s.paidAdminRoute(mux, "POST /mail-flow/rules/{id}/duplicate", "mailflow.manage", FeatureTransportRules, s.adminDuplicateMailFlowRule)
+	s.paidAdminRoute(mux, "POST /mail-flow/rules/{id}/move", "mailflow.manage", FeatureTransportRules, s.adminMoveMailFlowRule)
+	s.paidAdminRoute(mux, "POST /mail-flow/rules/{id}/dry-run", "mailflow.manage", FeatureTransportRules, s.adminDryRunMailFlowRule)
+	s.paidAdminRoute(mux, "GET /mail-flow/rules/{id}/runs", "mailflow.read", FeatureTransportRules, s.adminMailFlowRuleRuns)
 }
 
 type adminRuleScanner interface {

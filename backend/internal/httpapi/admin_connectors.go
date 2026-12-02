@@ -16,13 +16,13 @@ import (
 )
 
 func (s *Server) registerAdminConnectorRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /mail-flow/connectors", s.adminRequirePermission("mailflow.read", s.adminListConnectors))
-	mux.HandleFunc("POST /mail-flow/connectors", s.adminRequirePermission("mailflow.manage", s.adminCreateConnector))
-	mux.HandleFunc("GET /mail-flow/connectors/{id}", s.adminRequirePermission("mailflow.read", s.adminGetConnector))
-	mux.HandleFunc("PATCH /mail-flow/connectors/{id}", s.adminRequirePermission("mailflow.manage", s.adminUpdateConnector))
-	mux.HandleFunc("DELETE /mail-flow/connectors/{id}", s.adminRequirePermission("mailflow.manage", s.adminDeleteConnector))
-	mux.HandleFunc("POST /mail-flow/connectors/{id}/validate", s.adminRequirePermission("mailflow.manage", s.adminValidateConnector))
-	mux.HandleFunc("POST /mail-flow/connectors/{id}/test", s.adminRequirePermission("mailflow.manage", s.adminTestConnector))
+	s.paidAdminRoute(mux, "GET /mail-flow/connectors", "mailflow.read", FeatureConnectors, s.adminListConnectors)
+	s.paidAdminRoute(mux, "POST /mail-flow/connectors", "mailflow.manage", FeatureConnectors, s.adminCreateConnector)
+	s.paidAdminRoute(mux, "GET /mail-flow/connectors/{id}", "mailflow.read", FeatureConnectors, s.adminGetConnector)
+	s.paidAdminRoute(mux, "PATCH /mail-flow/connectors/{id}", "mailflow.manage", FeatureConnectors, s.adminUpdateConnector)
+	s.paidAdminRoute(mux, "DELETE /mail-flow/connectors/{id}", "mailflow.manage", FeatureConnectors, s.adminDeleteConnector)
+	s.paidAdminRoute(mux, "POST /mail-flow/connectors/{id}/validate", "mailflow.manage", FeatureConnectors, s.adminValidateConnector)
+	s.paidAdminRoute(mux, "POST /mail-flow/connectors/{id}/test", "mailflow.manage", FeatureConnectors, s.adminTestConnector)
 }
 
 const connectorSelectColumns = `

@@ -64,55 +64,60 @@ async function renderResources() {
 
 function paintResourceView() {
   if (state.view !== "resources") return;
+  const total = Number(resourceState.total || 0);
   $("#viewRoot").innerHTML = `
-    <div class="view-head"><div><h1>Resources</h1><p>Rooms and equipment people can book from their Alt8Mail calendar.</p></div>
-      ${can("resources.manage") ? `<div class="view-actions"><button class="btn secondary" type="button" data-resource-new="equipment">${icon("plus")}Add an equipment resource</button><button class="btn primary" type="button" data-resource-new="room">${icon("plus")}Add a room resource</button></div>` : ""}
+    <header class="page-head"><div>
+      <h1 class="page-title">Resources</h1>
+      <p class="page-sub"><b id="resourceSubCount">${total.toLocaleString()}</b> <span id="resourceSubLabel">resource${total === 1 ? "" : "s"}</span> <span class="sep">·</span> <span id="resourceSubScope">${resourceState.filter.status === "archived" ? "Archived" : resourceState.filter.status === "" ? "All statuses" : "Active"}</span></p>
+    </div>${can("resources.manage") ? `<div class="head-actions"><button class="btn primary" type="button" data-resource-new="room">${icon("plus")}Add resource</button></div>` : ""}</header>
+    <div class="view-tabs" role="tablist" aria-label="Resource types">
+      ${[["", "All resources"], ["room", "Rooms"], ["equipment", "Equipment"], ["other", "Other"]].map(([value, label]) => `<button class="tab" role="tab" type="button" aria-selected="${resourceState.filter.type === value}" data-resource-type="${value}">${label}</button>`).join("")}
     </div>
-    <div class="group-toolbar resource-toolbar">
-      <input class="input" id="resourceSearch" type="search" placeholder="Search resources" aria-label="Search resources" value="${esc(resourceState.filter.q)}">
-      <select class="input" id="resourceTypeFilter" aria-label="Filter by type">
-        <option value="">All types</option>
-        ${[["room", "Rooms"], ["equipment", "Equipment"], ["other", "Other"]].map(([value, label]) => `<option value="${value}" ${resourceState.filter.type === value ? "selected" : ""}>${label}</option>`).join("")}
-      </select>
-      <select class="input" id="resourceStatusFilter" aria-label="Filter by status">
+    <div class="toolbar" id="resourceToolbar">
+      <div class="toolbar-search">${icon("search")}<input class="input" id="resourceSearch" type="search" placeholder="Search name, location or owner" aria-label="Search resources" value="${esc(resourceState.filter.q)}"></div>
+      <select class="select" id="resourceStatusFilter" aria-label="Filter by status">
         <option value="active" ${resourceState.filter.status === "active" ? "selected" : ""}>Active</option>
         <option value="archived" ${resourceState.filter.status === "archived" ? "selected" : ""}>Archived</option>
         <option value="" ${resourceState.filter.status === "" ? "selected" : ""}>All statuses</option>
       </select>
-      <span class="spacer"></span>
+      <span class="toolbar-spacer"></span>
+      <span class="toolbar-count" id="resourceCount"></span>
       <button class="btn secondary" type="button" id="resourceRefresh">${icon("refresh")}Refresh</button>
       <a class="btn secondary" id="resourceExport" href="./api/resources/export.csv?${esc(resourceQuery())}">${icon("download")}Export</a>
     </div>
-    <div class="card card-pad">
-      <div class="table-wrap"><div class="table-scroll">
-        <table class="data">
-          <thead><tr><th class="resource-check"><input id="resourceSelectAll" type="checkbox" aria-label="Select all resources"></th><th>Resource</th><th>Type</th><th>Location</th><th>Capacity</th><th>Approval</th><th>Status</th><th>Utilization (30 days)</th><th>Owner</th></tr></thead>
-          <tbody id="resourceRows"></tbody>
-        </table>
-      </div></div>
-      <div class="resource-pagination" id="resourcePagination"></div>
-    </div>`;
+    <div class="table-wrap">
+      <table class="table" aria-label="Resources">
+        <thead><tr><th class="check-cell"><input id="resourceSelectAll" type="checkbox" aria-label="Select all resources"></th><th>Resource</th><th>Type</th><th>Location</th><th class="num">Capacity</th><th>Approval</th><th>Status</th><th>Utilization (30 days)</th><th>Owner</th></tr></thead>
+        <tbody id="resourceRows"></tbody>
+      </table>
+    </div>
+    <div class="table-foot"><span id="resourceFootCount"></span><span class="pagination" id="resourcePagination"></span></div>`;
   $("#resourceSearch")?.addEventListener("input", (event) => {
     resourceState.filter.q = event.target.value;
     resourceState.page = 1;
     clearTimeout(resourceState.searchTimer);
     resourceState.searchTimer = setTimeout(() => refreshResourceRows(), 240);
   });
-  $("#resourceTypeFilter")?.addEventListener("change", (event) => {
-    resourceState.filter.type = event.target.value;
-    resourceState.page = 1;
-    refreshResourceRows();
-  });
   $("#resourceStatusFilter")?.addEventListener("change", (event) => {
     resourceState.filter.status = event.target.value;
     resourceState.page = 1;
     refreshResourceRows();
   });
+  $$("[data-resource-type]").forEach((button) => button.addEventListener("click", () => {
+    resourceState.filter.type = button.dataset.resourceType;
+    resourceState.page = 1;
+    syncResourceTabs();
+    refreshResourceRows();
+  }));
   $("#resourceRefresh")?.addEventListener("click", async () => {
     try { await loadResourceList(); renderResourceRows(); } catch (error) { showError(error); }
   });
   $$("[data-resource-new]").forEach((button) => button.addEventListener("click", () => openResourceWizard(null, button.dataset.resourceNew)));
   renderResourceRows();
+}
+
+function syncResourceTabs() {
+  $$("[data-resource-type]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.resourceType === (resourceState.filter.type || ""))));
 }
 
 async function refreshResourceRows() {
@@ -129,23 +134,23 @@ function resourceRowsEmptyMarkup() {
     return `<tr><td colspan="9"><div class="empty">${icon("search")}<h3>No resources match these filters</h3><p>Clear the search or filters to see the rest of the resources.</p><button class="btn secondary" type="button" data-resource-clear>${icon("refresh")}Clear filters</button></div></td></tr>`;
   }
   return `<tr><td colspan="9"><div class="empty">${icon("building")}<h3>No resources available to show</h3><p>Add a room or equipment resource so people can book it from their calendar.</p>
-    ${can("resources.manage") ? `<div class="resource-empty-actions"><button class="btn primary" type="button" data-resource-new="room">${icon("plus")}Add a room resource</button><button class="btn secondary" type="button" data-resource-new="equipment">${icon("plus")}Add an equipment resource</button></div>` : ""}
+    ${can("resources.manage") ? `<button class="btn primary" type="button" data-resource-empty-new="room">${icon("plus")}Add resource</button>` : ""}
   </div></td></tr>`;
 }
 
 function resourceRowMarkup(resource) {
   const usage = resource.utilization || {};
   const percent = Math.max(0, Math.min(100, Number(usage.percent || 0)));
-  return `<tr class="clickable" tabindex="0" data-resource-row="${esc(resource.id)}">
-    <td class="resource-check"><input type="checkbox" data-resource-select="${esc(resource.id)}" ${resourceState.selected.has(resource.id) ? "checked" : ""} aria-label="Select ${esc(resource.name)}"></td>
-    <td><div class="resource-name"><span class="entity-icon">${icon(resourceIcon(resource.kind))}</span><div><b>${esc(resource.name)}</b><small>${esc(resource.email)}</small></div></div></td>
+  return `<tr class="is-clickable" tabindex="0" data-resource-row="${esc(resource.id)}">
+    <td class="check-cell"><input type="checkbox" data-resource-select="${esc(resource.id)}" ${resourceState.selected.has(resource.id) ? "checked" : ""} aria-label="Select ${esc(resource.name)}"></td>
+    <td data-i18n-ignore><div class="resource-name"><span class="entity-icon">${icon(resourceIcon(resource.kind))}</span><div><b>${esc(resource.name)}</b><small>${esc(resource.email)}</small></div></div></td>
     <td>${esc(resourceLabel(resource.kind))}</td>
-    <td>${esc(resource.location || "—")}</td>
+    <td data-i18n-ignore>${esc(resource.location || "—")}</td>
     <td>${resource.kind === "room" && Number(resource.capacity) ? `${Number(resource.capacity)} seats` : "—"}</td>
     <td>${resource.requiresApproval ? `<span class="badge neutral">Approval</span> <small class="cell-sub">${esc(resource.approverEmail || "Unassigned")}</small>` : `<span class="badge active">Auto-accept</span>`}</td>
     <td>${badge(resource.status)}</td>
     <td><div class="resource-util"><div class="resource-util-track"><span style="width:${percent}%"></span></div><b>${percent}%</b></div><small class="cell-sub">${Number(usage.bookings || 0)} booking${Number(usage.bookings || 0) === 1 ? "" : "s"} · ${Number(usage.bookedMinutes || 0)} min</small></td>
-    <td>${esc(resource.ownerName || (resource.managedByTenant ? "Organization" : "—"))}</td>
+    <td${resource.ownerName ? " data-i18n-ignore" : ""}>${esc(resource.ownerName || (resource.managedByTenant ? "Organization" : "—"))}</td>
   </tr>`;
 }
 
@@ -154,12 +159,33 @@ function renderResourceRows() {
   if (!body) return;
   const resources = resourceState.resources || [];
   body.innerHTML = resources.length ? resources.map(resourceRowMarkup).join("") : resourceRowsEmptyMarkup();
+  const pages = Math.max(1, Math.ceil(resourceState.total / resourceState.limit));
   const count = $("#resourceCount");
-  if (count) count.textContent = `${resourceState.total} resource${resourceState.total === 1 ? "" : "s"}`;
-  $$("[data-resource-row]").forEach((row) => row.addEventListener("click", (event) => {
-    if (event.target.closest("input, button, a, select, textarea")) return;
-    openResourceDetail(row.dataset.resourceRow);
-  }));
+  if (count) count.innerHTML = `<b>${resourceState.total.toLocaleString()}</b> <span>resource${resourceState.total === 1 ? "" : "s"}</span>`;
+  const foot = $("#resourceFootCount");
+  if (foot) foot.textContent = resourceState.total ? `Page ${resourceState.page} of ${pages} · ${resourceState.total.toLocaleString()} total` : "No resources in this view";
+  const subCount = $("#resourceSubCount");
+  if (subCount) {
+    subCount.textContent = resourceState.total.toLocaleString();
+    const subLabel = $("#resourceSubLabel");
+    if (subLabel) subLabel.textContent = `resource${resourceState.total === 1 ? "" : "s"}`;
+    const subScope = $("#resourceSubScope");
+    if (subScope) subScope.textContent = resourceState.filter.status === "archived" ? "Archived" : resourceState.filter.status === "" ? "All statuses" : "Active";
+  }
+  syncResourceTabs();
+  $$("[data-resource-row]").forEach((row) => {
+    const open = () => openResourceDetail(row.dataset.resourceRow);
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("input, button, a, select, textarea")) return;
+      open();
+    });
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target.closest("input, button, a, select, textarea")) return;
+      event.preventDefault();
+      open();
+    });
+  });
   $$("[data-resource-select]").forEach((input) => input.addEventListener("change", () => {
     if (input.checked) resourceState.selected.add(input.dataset.resourceSelect);
     else resourceState.selected.delete(input.dataset.resourceSelect);
@@ -176,7 +202,7 @@ function renderResourceRows() {
       renderResourceRows();
     };
   }
-  $$("[data-resource-new]").forEach((button) => button.addEventListener("click", () => openResourceWizard(null, button.dataset.resourceNew)));
+  $("[data-resource-empty-new]")?.addEventListener("click", (event) => openResourceWizard(null, event.currentTarget.dataset.resourceEmptyNew || "room"));
   $$("[data-resource-clear]").forEach((button) => button.addEventListener("click", () => {
     resourceState.filter = { q: "", type: "", status: "active" };
     resourceState.page = 1;
@@ -190,7 +216,7 @@ function renderResourcePagination() {
   const holder = $("#resourcePagination");
   if (!holder) return;
   const pages = Math.max(1, Math.ceil(resourceState.total / resourceState.limit));
-  holder.innerHTML = resourceState.total ? `<span>${resourceState.total} resource${resourceState.total === 1 ? "" : "s"} · page ${resourceState.page} of ${pages}</span><span class="spacer"></span><button class="btn secondary small" type="button" data-resource-page="${resourceState.page - 1}" ${resourceState.page <= 1 ? "disabled" : ""}>Previous</button><button class="btn secondary small" type="button" data-resource-page="${resourceState.page + 1}" ${resourceState.page >= pages ? "disabled" : ""}>Next</button>` : "";
+  holder.innerHTML = resourceState.total ? `<button class="pager-btn" type="button" data-resource-page="${resourceState.page - 1}" ${resourceState.page <= 1 ? "disabled" : ""} aria-label="Previous page">‹</button><button class="pager-btn" type="button" aria-current="page">${resourceState.page}</button><button class="pager-btn" type="button" data-resource-page="${resourceState.page + 1}" ${resourceState.page >= pages ? "disabled" : ""} aria-label="Next page">›</button>` : "";
   $$("[data-resource-page]").forEach((button) => button.addEventListener("click", async () => {
     const page = Number(button.dataset.resourcePage);
     if (!page || page === resourceState.page) return;
@@ -204,12 +230,12 @@ function updateResourceBulkBar() {
   if (!bar) {
     bar = document.createElement("div");
     bar.id = "resourceBulkBar";
-    bar.className = "resource-bulkbar";
-    $(".resource-toolbar")?.after(bar);
+    bar.className = "bulkbar";
+    $("#resourceToolbar")?.after(bar);
   }
   const count = resourceState.selected.size;
   bar.hidden = count === 0;
-  bar.innerHTML = count ? `<b>${count} selected</b><span class="spacer"></span><button class="btn secondary small" type="button" data-resource-bulk="restore">Restore</button><button class="btn danger small" type="button" data-resource-bulk="archive">Archive</button><button class="btn ghost small" type="button" data-resource-clear-selection>Clear</button>` : "";
+  bar.innerHTML = count ? `<strong>${count} selected</strong><span class="bulk-actions"><button type="button" data-resource-bulk="restore">Restore</button><button type="button" data-resource-bulk="archive">Archive</button></span><button class="bulk-clear" type="button" data-resource-clear-selection>Clear</button>` : "";
   $$("[data-resource-bulk]").forEach((button) => button.addEventListener("click", () => resourceBulkAction(button.dataset.resourceBulk)));
   $("[data-resource-clear-selection]")?.addEventListener("click", () => { resourceState.selected.clear(); renderResourceRows(); });
 }
@@ -416,6 +442,7 @@ function renderResourceWizard() {
   const steps = resourceWizardSteps();
   panel.innerHTML = `<div class="wizard-layout"><div class="wizard-steps">${steps.map((label, index) => `<div class="wizard-step ${index === wizard.step ? "current" : index < wizard.step ? "done" : ""}"><span class="wizard-dot">${index < wizard.step ? "✓" : index + 1}</span>${label}</div>`).join("")}</div><div>${resourceWizardStepPanel()}${wizard.error ? `<div class="wizard-error">${esc(wizard.error)}</div>` : ""}</div></div>`;
   foot.innerHTML = `<button class="btn secondary" type="button" data-resource-wizard-back ${wizard.step === 0 ? "hidden" : ""}>Back</button><span class="spacer"></span><button class="btn ghost" type="button" data-modal-close>Cancel</button><button class="btn primary" type="button" data-resource-wizard-next>${wizard.step === steps.length - 1 ? (wizard.editing ? "Save resource" : "Create resource") : "Next"}</button>`;
+  $("[data-modal-close]", foot)?.addEventListener("click", () => closeModal());
   $$("[data-resource-wizard-type]").forEach((input) => input.addEventListener("change", () => {
     resourceState.wizard.kind = input.value;
     renderResourceWizard();

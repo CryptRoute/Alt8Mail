@@ -490,7 +490,7 @@ func buildCalendarInviteMIME(fromName, fromEmail, replyTo, toName, toEmail, subj
 	writeHeaderLine(&buffer, "Content-Type", `multipart/mixed; boundary="`+mixedBoundary+`"`)
 	buffer.WriteString("\r\n")
 	buffer.WriteString("--" + mixedBoundary + "\r\n")
-	writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML)
+	writeAlternativePart(&buffer, altBoundary, bodyText, bodyHTML, effectiveRemotePolicyForItem(nil))
 	buffer.WriteString("--" + mixedBoundary + "\r\n")
 	calendarType := mime.FormatMediaType("text/calendar", map[string]string{
 		"charset": "UTF-8", "method": strings.ToUpper(method), "name": "invite.ics",

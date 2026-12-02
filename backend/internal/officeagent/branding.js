@@ -24,6 +24,8 @@
 	var stripBuilt = false;
 	var railsBuilt = false;
 	var styleObserver = null;
+	var styleMenu = null;
+	var styleMenuBound = false;
 	var sidebarObserver = null;
 	var sidebarCloseUntil = 0;
 	var rulerDone = false;
@@ -81,6 +83,7 @@
 			var tab = tabs[i];
 			var text = (tab.textContent || '').trim();
 			if (hiddenTabs[text]) tab.classList.add('a8m-tab-hidden');
+			if (text === 'Review') tab.textContent = 'Collaboration';
 		}
 
 		var labels = document.querySelectorAll('.ui-overflow-group-label');
@@ -95,6 +98,23 @@
 		var inserts = document.querySelectorAll('#home-insert');
 		for (var k = 0; k < inserts.length; k += 1) {
 			inserts[k].classList.add('a8m-home-hidden');
+		}
+
+		// Home remains icon-first like the reference; every other tab gets
+		// compact names beneath its primary commands.
+		var pages = document.querySelectorAll('.ui-content.level-0');
+		for (var p = 0; p < pages.length; p += 1) {
+			var page = pages[p];
+			var isHome = page.id === 'Home' ||
+				!!page.querySelector('#home-stylesview-group, #home-clipboard');
+			if (isHome) continue;
+			page.classList.add('a8m-labeled-page');
+			var pageButtons = page.querySelectorAll('.unotoolbutton');
+			for (var b = 0; b < pageButtons.length; b += 1) {
+				if (pageButtons[b].querySelector('.unolabel')) {
+					pageButtons[b].classList.add('a8m-labeled');
+				}
+			}
 		}
 	}
 
@@ -113,26 +133,187 @@
 		return null;
 	}
 
+	function styleMenuLabel(title) {
+		if (title === 'Default Paragraph Style') return 'Normal';
+		if (title === 'No Spacing') return 'No spacing';
+		return title;
+	}
+
+	function styleMenuLevel(title) {
+		var match = /^Heading ([1-4])$/.exec(title);
+		return match ? match[1] : '';
+	}
+
+	function stylePreviewClass(title) {
+		var value = String(title || '').toLowerCase();
+		if (value === 'title') return 'is-title';
+		if (value === 'subtitle') return 'is-subtitle';
+		if (value === 'strong emphasis') return 'is-strong';
+		if (value.indexOf('intense emphasis') === 0) return 'is-intense-emphasis';
+		if (value.indexOf('emphasis') >= 0) return 'is-emphasis';
+		if (value.indexOf('quote') >= 0 || value.indexOf('quotation') >= 0) return 'is-quote';
+		if (value.indexOf('preformatted') >= 0) return 'is-monospace';
+		if (value.indexOf('reference') >= 0) return 'is-reference';
+		if (value.indexOf('book') >= 0) return 'is-book';
+		if (value.indexOf('caption') >= 0) return 'is-caption';
+		return '';
+	}
+
+	function styleSortRank(title) {
+		var value = String(title || '');
+		if (value === 'Default Paragraph Style') return 0;
+		if (value === 'No Spacing') return 1;
+		var heading = /^Heading (\d+)$/.exec(value);
+		if (heading) return 10 + Number(heading[1]);
+		if (value === 'Title') return 30;
+		if (value === 'Subtitle') return 31;
+		var order = [
+			'Subtle Emphasis', 'Emphasis', 'Intense Emphasis', 'Strong Emphasis',
+			'Quote', 'Intense Quote', 'Subtle Reference', 'Intense Reference',
+			'Book Title', 'List Paragraph', 'Caption', 'Header', 'Footer',
+			'Footnote Text', 'Endnote Text', 'Body Text', 'Block Quotation',
+			'Preformatted Text'
+		];
+		var index = order.indexOf(value);
+		return index >= 0 ? 40 + index : 100;
+	}
+
+	function selectedStyleTitle() {
+		var entries = document.querySelectorAll('#stylesview .ui-iconview-entry');
+		for (var i = 0; i < entries.length; i += 1) {
+			if (entries[i].classList.contains('selected')) return styleEntryTitle(entries[i]);
+		}
+		return '';
+	}
+
+	function syncStyleMenuActive() {
+		if (!styleMenu) return;
+		var selected = selectedStyleTitle();
+		var items = styleMenu.querySelectorAll('.a8m-style-menu-item[data-style-title]');
+		for (var i = 0; i < items.length; i += 1) {
+			items[i].classList.toggle('is-active', items[i].getAttribute('data-style-title') === selected);
+		}
+	}
+
+	function closeStyleMenu() {
+		if (!styleMenu) return;
+		styleMenu.hidden = true;
+		var more = document.getElementById('a8m-style-more');
+		if (more) more.setAttribute('aria-expanded', 'false');
+	}
+
+	function openStyleMenu() {
+		if (!styleMenu) buildStyleMenu();
+		if (!styleMenu) return;
+		syncStyleMenuActive();
+		styleMenu.hidden = false;
+		var more = document.getElementById('a8m-style-more');
+		if (more) more.setAttribute('aria-expanded', 'true');
+	}
+
+	function applyStyleTitle(title) {
+		var entry = findStyleEntry(title);
+		if (!entry) return;
+		entry.click();
+		window.setTimeout(syncStyleStrip, 80);
+	}
+
+	function buildStyleMenu() {
+		var gallery = document.getElementById('stylesview');
+		if (!gallery) return;
+		var existing = document.getElementById('a8m-style-menu');
+		if (existing) existing.remove();
+
+		var menu = document.createElement('div');
+		menu.id = 'a8m-style-menu';
+		menu.className = 'a8m-style-menu';
+		menu.hidden = true;
+		menu.setAttribute('role', 'menu');
+		menu.setAttribute('aria-label', 'All styles');
+
+		var seen = {};
+		var styleTitles = [];
+		var entries = gallery.querySelectorAll('.ui-iconview-entry');
+		for (var i = 0; i < entries.length; i += 1) {
+			var title = styleEntryTitle(entries[i]);
+			if (!title || seen[title]) continue;
+			seen[title] = true;
+			styleTitles.push(title);
+		}
+		styleTitles.sort(function (a, b) {
+			var rank = styleSortRank(a) - styleSortRank(b);
+			return rank !== 0 ? rank : a.localeCompare(b);
+		});
+
+		for (var s = 0; s < styleTitles.length; s += 1) {
+			var styleTitle = styleTitles[s];
+			var item = document.createElement('button');
+			item.type = 'button';
+			item.className = 'a8m-style-menu-item';
+			item.setAttribute('role', 'menuitem');
+			item.setAttribute('data-style-title', styleTitle);
+			item.title = styleTitle;
+			item.textContent = styleMenuLabel(styleTitle);
+			var level = styleMenuLevel(styleTitle);
+			if (level) item.setAttribute('data-level', level);
+			var preview = stylePreviewClass(styleTitle);
+			if (preview) item.classList.add(preview);
+			item.addEventListener('click', function (chosenTitle) {
+				return function () {
+					applyStyleTitle(chosenTitle);
+					closeStyleMenu();
+				};
+			}(styleTitle));
+			menu.appendChild(item);
+		}
+
+		var newStyle = document.createElement('button');
+		newStyle.type = 'button';
+		newStyle.className = 'a8m-style-menu-new';
+		newStyle.setAttribute('role', 'menuitem');
+		newStyle.innerHTML = '<span class="a8m-style-menu-plus" aria-hidden="true">+</span><span>New style from selection</span>';
+		newStyle.addEventListener('click', function () {
+			var map = window.app && window.app.map;
+			if (map && typeof map.sendUnoCommand === 'function') {
+				map.sendUnoCommand('.uno:StyleNewByExample');
+			}
+			closeStyleMenu();
+		});
+		menu.appendChild(newStyle);
+
+		document.body.appendChild(menu);
+		styleMenu = menu;
+
+		if (!styleMenuBound) {
+			styleMenuBound = true;
+			document.addEventListener('pointerdown', function (event) {
+				if (!styleMenu || styleMenu.hidden) return;
+				if (event.target.closest && event.target.closest('#a8m-style-menu, #a8m-style-more')) return;
+				closeStyleMenu();
+			}, true);
+			document.addEventListener('keydown', function (event) {
+				if (event.key === 'Escape') closeStyleMenu();
+			});
+		}
+
+		syncStyleMenuActive();
+	}
+
 	function syncStyleStrip() {
 		var strip = document.getElementById(STYLE_STRIP_ID);
 		if (!strip) return;
-		var selected = '';
-		var entries = document.querySelectorAll('#stylesview .ui-iconview-entry');
-		for (var i = 0; i < entries.length; i += 1) {
-			if (entries[i].classList.contains('selected')) {
-				selected = styleEntryTitle(entries[i]);
-				break;
-			}
-		}
+		var selected = selectedStyleTitle();
 		var tiles = strip.querySelectorAll('.a8m-style-tile');
 		for (var j = 0; j < tiles.length; j += 1) {
 			tiles[j].classList.toggle('is-active', tiles[j].getAttribute('data-style-title') === selected);
 		}
+		syncStyleMenuActive();
 	}
 
 	function buildStyleStrip() {
 		if (!document.getElementById(STYLE_STRIP_ID)) stripBuilt = false;
 		if (stripBuilt) {
+			if (!document.getElementById('a8m-style-menu')) buildStyleMenu();
 			syncStyleStrip();
 			return;
 		}
@@ -174,8 +355,27 @@
 		}
 
 		if (!made) return;
+
+		var more = document.createElement('button');
+		more.type = 'button';
+		more.id = 'a8m-style-more';
+		more.className = 'a8m-style-more';
+		more.title = 'More styles';
+		more.setAttribute('aria-label', 'More styles');
+		more.setAttribute('aria-haspopup', 'menu');
+		more.setAttribute('aria-expanded', 'false');
+		more.innerHTML = '<svg viewBox="0 0 12 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 1.5 5 5 5-5"/></svg>';
+		more.addEventListener('click', function (event) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (styleMenu && !styleMenu.hidden) closeStyleMenu();
+			else openStyleMenu();
+		});
+		strip.appendChild(more);
+
 		group.parentNode.insertBefore(strip, group.nextSibling);
 		stripBuilt = true;
+		buildStyleMenu();
 
 		if (!styleObserver) {
 			styleObserver = new MutationObserver(function () { syncStyleStrip(); });

@@ -30,3 +30,4 @@
 *.docx binary
 *.xlsx binary
 *.pptx binary
+*.mmdb binary

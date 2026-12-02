@@ -119,16 +119,21 @@ func (s *Server) adminTenantStats(ctx context.Context, tenantID string) (map[str
 
 func (s *Server) adminListTenants(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
-	rows, err := s.store.DB.Query(r.Context(), `
+	query := `
 		SELECT t.id::text, t.slug, t.name, t.status, t.plan, t.region, t.created_at,
 		       (SELECT count(*) FROM users u WHERE u.tenant_id = t.id AND u.deleted_at IS NULL) AS users,
 		       (SELECT count(*) FROM users u WHERE u.tenant_id = t.id AND u.deleted_at IS NULL AND u.status = 'active') AS active_users,
 		       (SELECT count(*) FROM mail_domains d WHERE d.tenant_id = t.id) AS domains,
 		       (SELECT COALESCE(SUM(u.used_bytes), 0) FROM users u WHERE u.tenant_id = t.id AND u.deleted_at IS NULL) AS used_bytes,
 		       (SELECT COALESCE(SUM(u.quota_bytes), 0) FROM users u WHERE u.tenant_id = t.id AND u.deleted_at IS NULL) AS quota_bytes
-		FROM tenants t
-		ORDER BY t.name
-	`)
+		FROM tenants t`
+	args := []any{}
+	if !s.licenseAllowsMultiTenant() {
+		query += ` WHERE t.id = $1`
+		args = append(args, sess.User.TenantID)
+	}
+	query += ` ORDER BY t.name`
+	rows, err := s.store.DB.Query(r.Context(), query, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "TENANTS", "Could not list organizations")
 		return
@@ -154,6 +159,9 @@ func (s *Server) adminListTenants(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminCreateTenant(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
+	if !s.requireMultiTenant(w, "Creating another organization") {
+		return
+	}
 	var body struct {
 		Name          string `json:"name"`
 		Slug          string `json:"slug"`
@@ -280,6 +288,10 @@ func (s *Server) adminUpdateTenant(w http.ResponseWriter, r *http.Request) {
 	tenant, err := s.adminTenantByID(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "TENANT_NOT_FOUND", "Organization not found")
+		return
+	}
+	if !s.licenseAllowsMultiTenant() && tenant.ID != sess.User.TenantID {
+		writeError(w, http.StatusForbidden, "MULTI_TENANT_REQUIRED", "This organization can only be managed by its own administrator on the Community Edition.")
 		return
 	}
 	var body struct {
@@ -418,6 +430,63 @@ func validRegion(value string) bool {
 	return false
 }
 
+type adminAuditFilter struct {
+	Action   string
+	Query    string
+	Actor    string
+	IP       string
+	From     string
+	To       string
+	TZOffset int
+}
+
+func auditFilterFromRequest(r *http.Request) adminAuditFilter {
+	return adminAuditFilter{
+		Action:   strings.TrimSpace(r.URL.Query().Get("action")),
+		Query:    strings.TrimSpace(r.URL.Query().Get("q")),
+		Actor:    strings.TrimSpace(r.URL.Query().Get("actor")),
+		IP:       strings.TrimSpace(r.URL.Query().Get("ip")),
+		From:     strings.TrimSpace(r.URL.Query().Get("from")),
+		To:       strings.TrimSpace(r.URL.Query().Get("to")),
+		TZOffset: parseIntDefault(r.URL.Query().Get("tzOffset"), 0),
+	}
+}
+
+func auditDateValue(value string, endExclusive bool, offsetMinutes int) (time.Time, bool) {
+	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(value))
+	if err != nil {
+		return time.Time{}, false
+	}
+	// The console sends dates in the administrator's local calendar. Convert
+	// that local midnight to the UTC instant stored in the audit table.
+	parsed = parsed.Add(-time.Duration(offsetMinutes) * time.Minute)
+	if endExclusive {
+		parsed = parsed.AddDate(0, 0, 1)
+	}
+	return parsed, true
+}
+
+func (s *Server) auditActionFacets(ctx context.Context, table, tenantID string) []map[string]any {
+	actions := []map[string]any{}
+	rows, err := s.store.DB.Query(ctx, `
+		SELECT action, count(*) FROM `+table+`
+		WHERE tenant_id=$1
+		GROUP BY action ORDER BY count(*) DESC, action LIMIT 200
+	`, tenantID)
+	if err != nil {
+		return actions
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var action string
+		var count int64
+		if rows.Scan(&action, &count) == nil {
+			actions = append(actions, map[string]any{"action": action, "count": count})
+		}
+	}
+	return actions
+}
+
 func (s *Server) adminListAudit(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	page := parseIntDefault(r.URL.Query().Get("page"), 1)
@@ -428,10 +497,17 @@ func (s *Server) adminListAudit(w http.ResponseWriter, r *http.Request) {
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	action := strings.TrimSpace(r.URL.Query().Get("action"))
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	total, entries := s.adminAuditPage(r.Context(), sess.ActiveTenantID, action, query, limit, (page-1)*limit)
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total, "page": page, "limit": limit})
+	filter := auditFilterFromRequest(r)
+	total, entries := s.adminAuditPageFiltered(r.Context(), sess.ActiveTenantID, filter, limit, (page-1)*limit)
+	pages := 0
+	if total > 0 {
+		pages = (total + limit - 1) / limit
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": entries, "total": total, "page": page, "limit": limit, "pages": pages,
+		"actions": s.auditActionFacets(r.Context(), "admin_audit_log", sess.ActiveTenantID),
+		"filters": filter,
+	})
 }
 
 func (s *Server) adminAuditEntries(ctx context.Context, tenantID, action, query string, limit, offset int) ([]map[string]any, error) {
@@ -440,17 +516,41 @@ func (s *Server) adminAuditEntries(ctx context.Context, tenantID, action, query 
 }
 
 func (s *Server) adminAuditPage(ctx context.Context, tenantID, action, query string, limit, offset int) (int, []map[string]any) {
+	return s.adminAuditPageFiltered(ctx, tenantID, adminAuditFilter{Action: action, Query: query}, limit, offset)
+}
+
+func (s *Server) adminAuditPageFiltered(ctx context.Context, tenantID string, filter adminAuditFilter, limit, offset int) (int, []map[string]any) {
 	where := []string{"tenant_id = $1"}
 	args := []any{tenantID}
 	position := 2
-	if action != "" {
+	if filter.Action != "" {
 		where = append(where, fmt.Sprintf("action = $%d", position))
-		args = append(args, action)
+		args = append(args, filter.Action)
 		position++
 	}
-	if query != "" {
-		where = append(where, fmt.Sprintf("(actor_email ILIKE $%d OR target ILIKE $%d OR detail ILIKE $%d OR action ILIKE $%d)", position, position, position, position))
-		args = append(args, "%"+query+"%")
+	if filter.Actor != "" {
+		where = append(where, fmt.Sprintf("actor_email::text ILIKE $%d", position))
+		args = append(args, "%"+filter.Actor+"%")
+		position++
+	}
+	if filter.IP != "" {
+		where = append(where, fmt.Sprintf("host(ip) = $%d", position))
+		args = append(args, filter.IP)
+		position++
+	}
+	if from, ok := auditDateValue(filter.From, false, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("created_at >= $%d", position))
+		args = append(args, from)
+		position++
+	}
+	if to, ok := auditDateValue(filter.To, true, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("created_at < $%d", position))
+		args = append(args, to)
+		position++
+	}
+	if filter.Query != "" {
+		where = append(where, fmt.Sprintf("(actor_email ILIKE $%d OR target ILIKE $%d OR detail ILIKE $%d OR action ILIKE $%d OR COALESCE(host(ip),'') ILIKE $%d OR metadata::text ILIKE $%d)", position, position, position, position, position, position))
+		args = append(args, "%"+filter.Query+"%")
 		position++
 	}
 	condition := strings.Join(where, " AND ")
@@ -477,24 +577,57 @@ func (s *Server) adminAuditPage(ctx context.Context, tenantID, action, query str
 		if err := rows.Scan(&id, &actor, &actionValue, &target, &detail, &ip, &userAgent, &metadata, &created); err != nil {
 			continue
 		}
-		entries = append(entries, map[string]any{
+		entry := map[string]any{
 			"id": id, "actor": actor, "action": actionValue, "target": target, "detail": detail,
 			"ip": ip, "userAgent": userAgent, "metadata": jsonRaw(metadata),
 			"createdAt": created.UTC().Format(time.RFC3339),
-		})
+		}
+		if location := s.adminGeoLocation(ip); location != nil {
+			entry["location"] = location
+		}
+		entries = append(entries, entry)
 	}
 	return total, entries
 }
 
 func (s *Server) adminOfficeAuditPage(ctx context.Context, tenantID, query string, limit, offset int) (int, []map[string]any) {
+	return s.adminOfficeAuditPageFiltered(ctx, tenantID, adminAuditFilter{Query: query}, limit, offset)
+}
+
+func (s *Server) adminOfficeAuditPageFiltered(ctx context.Context, tenantID string, filter adminAuditFilter, limit, offset int) (int, []map[string]any) {
 	where := []string{"tenant_id = $1", "(action LIKE 'office.%' OR action LIKE 'file.permission_%')"}
 	args := []any{tenantID}
 	position := 2
-	if query != "" {
+	if filter.Action != "" {
+		where = append(where, fmt.Sprintf("action = $%d", position))
+		args = append(args, filter.Action)
+		position++
+	}
+	if filter.Actor != "" {
+		where = append(where, fmt.Sprintf("actor ILIKE $%d ESCAPE '\\'", position))
+		args = append(args, "%"+escapeLikePattern(filter.Actor)+"%")
+		position++
+	}
+	if filter.IP != "" {
+		where = append(where, fmt.Sprintf("ip = $%d", position))
+		args = append(args, filter.IP)
+		position++
+	}
+	if from, ok := auditDateValue(filter.From, false, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("created_at >= $%d", position))
+		args = append(args, from)
+		position++
+	}
+	if to, ok := auditDateValue(filter.To, true, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("created_at < $%d", position))
+		args = append(args, to)
+		position++
+	}
+	if filter.Query != "" {
 		where = append(where, fmt.Sprintf(
-			`(actor ILIKE $%d ESCAPE '\' OR action ILIKE $%d ESCAPE '\' OR target ILIKE $%d ESCAPE '\' OR detail ILIKE $%d ESCAPE '\')`,
-			position, position, position, position))
-		args = append(args, "%"+escapeLikePattern(truncate(query, 200))+"%")
+			`(actor ILIKE $%d ESCAPE '\' OR action ILIKE $%d ESCAPE '\' OR target ILIKE $%d ESCAPE '\' OR detail ILIKE $%d ESCAPE '\' OR ip ILIKE $%d ESCAPE '\')`,
+			position, position, position, position, position))
+		args = append(args, "%"+escapeLikePattern(truncate(filter.Query, 200))+"%")
 		position++
 	}
 	condition := strings.Join(where, " AND ")
@@ -527,6 +660,117 @@ func (s *Server) adminOfficeAuditPage(ctx context.Context, tenantID, query strin
 	return total, entries
 }
 
+func (s *Server) adminUserAuditPageFiltered(ctx context.Context, tenantID string, filter adminAuditFilter, limit, offset int) (int, []map[string]any) {
+	where := []string{"a.tenant_id = $1"}
+	args := []any{tenantID}
+	position := 2
+	if filter.Action != "" {
+		where = append(where, fmt.Sprintf("a.action = $%d", position))
+		args = append(args, filter.Action)
+		position++
+	}
+	if filter.Actor != "" {
+		where = append(where, fmt.Sprintf("(a.actor ILIKE $%d ESCAPE '\\' OR COALESCE(u.email::text, '') ILIKE $%d ESCAPE '\\')", position, position))
+		args = append(args, "%"+escapeLikePattern(filter.Actor)+"%")
+		position++
+	}
+	if filter.IP != "" {
+		where = append(where, fmt.Sprintf("host(a.ip) = $%d", position))
+		args = append(args, filter.IP)
+		position++
+	}
+	if from, ok := auditDateValue(filter.From, false, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("a.created_at >= $%d", position))
+		args = append(args, from)
+		position++
+	}
+	if to, ok := auditDateValue(filter.To, true, filter.TZOffset); ok {
+		where = append(where, fmt.Sprintf("a.created_at < $%d", position))
+		args = append(args, to)
+		position++
+	}
+	if filter.Query != "" {
+		where = append(where, fmt.Sprintf("(a.actor ILIKE $%d ESCAPE '\\' OR a.action ILIKE $%d ESCAPE '\\' OR a.target ILIKE $%d ESCAPE '\\' OR a.detail ILIKE $%d ESCAPE '\\' OR COALESCE(host(a.ip),'') ILIKE $%d ESCAPE '\\' OR a.user_agent ILIKE $%d ESCAPE '\\' OR COALESCE(u.email::text, '') ILIKE $%d ESCAPE '\\')", position, position, position, position, position, position, position))
+		args = append(args, "%"+escapeLikePattern(truncate(filter.Query, 200))+"%")
+		position++
+	}
+	condition := strings.Join(where, " AND ")
+	var total int
+	_ = s.store.DB.QueryRow(ctx, "SELECT COUNT(*) FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE "+condition, args...).Scan(&total)
+	args = append(args, limit, offset)
+	rows, err := s.store.DB.Query(ctx, `
+		SELECT a.id, a.actor, a.action, a.target, a.detail, COALESCE(host(a.ip), ''),
+		       a.user_agent, COALESCE(u.email::text, ''), a.created_at
+		FROM audit_log a
+		LEFT JOIN users u ON u.id = a.user_id
+		WHERE `+condition+`
+		ORDER BY a.created_at DESC
+		LIMIT $`+strconv.Itoa(position)+` OFFSET $`+strconv.Itoa(position+1), args...)
+	if err != nil {
+		return total, []map[string]any{}
+	}
+	defer rows.Close()
+	entries := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var actor, actionValue, target, detail, ip, userAgent, userEmail string
+		var created time.Time
+		if err := rows.Scan(&id, &actor, &actionValue, &target, &detail, &ip, &userAgent, &userEmail, &created); err != nil {
+			continue
+		}
+		entry := map[string]any{
+			"id": id, "actor": actor, "action": actionValue, "target": target, "detail": detail,
+			"ip": ip, "userAgent": userAgent, "userEmail": userEmail,
+			"createdAt": created.UTC().Format(time.RFC3339),
+		}
+		if location := s.adminGeoLocation(ip); location != nil {
+			entry["location"] = location
+		}
+		entries = append(entries, entry)
+	}
+	return total, entries
+}
+
+func (s *Server) adminListUserAudit(w http.ResponseWriter, r *http.Request) {
+	sess := s.requireAdminSession(r)
+	page := parseIntDefault(r.URL.Query().Get("page"), 1)
+	limit := parseIntDefault(r.URL.Query().Get("limit"), 50)
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	filter := auditFilterFromRequest(r)
+	total, entries := s.adminUserAuditPageFiltered(r.Context(), sess.ActiveTenantID, filter, limit, (page-1)*limit)
+	pages := 0
+	if total > 0 {
+		pages = (total + limit - 1) / limit
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": entries, "total": total, "page": page, "limit": limit, "pages": pages,
+		"actions": s.auditActionFacets(r.Context(), "audit_log", sess.ActiveTenantID),
+		"filters": filter,
+	})
+}
+
+func (s *Server) adminExportUserAudit(w http.ResponseWriter, r *http.Request) {
+	sess := s.requireAdminSession(r)
+	_, entries := s.adminUserAuditPageFiltered(r.Context(), sess.ActiveTenantID, auditFilterFromRequest(r), 5000, 0)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="a8m-user-audit.csv"`)
+	writer := csv.NewWriter(w)
+	_ = writer.Write([]string{"created_at", "actor", "user_email", "action", "target", "detail", "ip", "user_agent"})
+	for _, entry := range entries {
+		_ = writer.Write([]string{
+			fmt.Sprint(entry["createdAt"]), fmt.Sprint(entry["actor"]), fmt.Sprint(entry["userEmail"]),
+			fmt.Sprint(entry["action"]), fmt.Sprint(entry["target"]), fmt.Sprint(entry["detail"]),
+			fmt.Sprint(entry["ip"]), fmt.Sprint(entry["userAgent"]),
+		})
+	}
+	writer.Flush()
+}
+
 func (s *Server) adminListOfficeAudit(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	page := parseIntDefault(r.URL.Query().Get("page"), 1)
@@ -537,14 +781,22 @@ func (s *Server) adminListOfficeAudit(w http.ResponseWriter, r *http.Request) {
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	total, entries := s.adminOfficeAuditPage(r.Context(), sess.ActiveTenantID, query, limit, (page-1)*limit)
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total, "page": page, "limit": limit})
+	filter := auditFilterFromRequest(r)
+	total, entries := s.adminOfficeAuditPageFiltered(r.Context(), sess.ActiveTenantID, filter, limit, (page-1)*limit)
+	pages := 0
+	if total > 0 {
+		pages = (total + limit - 1) / limit
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": entries, "total": total, "page": page, "limit": limit, "pages": pages,
+		"actions": s.auditActionFacets(r.Context(), "workspace_audit", sess.ActiveTenantID),
+		"filters": filter,
+	})
 }
 
 func (s *Server) adminExportOfficeAudit(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
-	_, entries := s.adminOfficeAuditPage(r.Context(), sess.ActiveTenantID, strings.TrimSpace(r.URL.Query().Get("q")), 5000, 0)
+	_, entries := s.adminOfficeAuditPageFiltered(r.Context(), sess.ActiveTenantID, auditFilterFromRequest(r), 5000, 0)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="a8m-office-audit.csv"`)
 	writer := csv.NewWriter(w)
@@ -560,7 +812,7 @@ func (s *Server) adminExportOfficeAudit(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) adminExportAudit(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
-	_, entries := s.adminAuditPage(r.Context(), sess.ActiveTenantID, strings.TrimSpace(r.URL.Query().Get("action")), strings.TrimSpace(r.URL.Query().Get("q")), 5000, 0)
+	_, entries := s.adminAuditPageFiltered(r.Context(), sess.ActiveTenantID, auditFilterFromRequest(r), 5000, 0)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="a8m-admin-audit.csv"`)
 	writer := csv.NewWriter(w)

@@ -1,0 +1,11 @@
+BEGIN;
+DROP TABLE IF EXISTS public.analytics_forecast_snapshots;
+DROP TABLE IF EXISTS public.analytics_benchmark_consent;
+DROP TABLE IF EXISTS public.analytics_api_keys;
+DROP TABLE IF EXISTS public.analytics_export_jobs;
+DROP TABLE IF EXISTS public.analytics_report_runs;
+DROP TABLE IF EXISTS public.analytics_report_schedules;
+DROP TABLE IF EXISTS public.analytics_evidence_packs;
+DROP TABLE IF EXISTS public.analytics_evidence_keys;
+DELETE FROM schema_migrations WHERE version = '0129_analytics_lens';
+COMMIT;

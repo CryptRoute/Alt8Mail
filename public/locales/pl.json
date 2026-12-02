@@ -5519,5 +5519,13 @@
   "ui.settings.server-key-export-confirm": "Eksportuj klucz prywatny",
   "ui.settings.server-key-export-downloaded": "Klucz prywatny wyeksportowany",
   "ui.compose.client-e2ee-attachment-note": "{count} załącznik(ów) zostanie zaszyfrowanych w tej przeglądarce wraz z wiadomością · limit {limit}.",
-  "ui.settings.server-key-exported": "Wyeksportowano {date}"
+  "ui.settings.server-key-exported": "Wyeksportowano {date}",
+  "mail.recall.title": "Przypomnij wiadomość",
+  "mail.recall.body": "Cofnąć tę wiadomość od odbiorców wewnętrznych? Wiadomości do odbiorców zewnętrznych nie można cofnąć.",
+  "mail.recall.confirm": "Przypomnieć",
+  "mail.recall.requested": "Przypomnienie żądane",
+  "mail.recall.partial": "Przypomnij częściowo ukończone",
+  "mail.recall.external": "Funkcja cofania jest dostępna tylko dla wiadomości wysłanych w Twojej organizacji.",
+  "mail.recall.toast": "Skrzynka pocztowa {count} cofnięta",
+  "mail.recall.toastPlural": "Skrzynki pocztowe {count} przywołane"
 }

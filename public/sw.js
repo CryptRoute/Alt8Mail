@@ -1,25 +1,27 @@
 /* Alt8Mail — offline app shell.
    API calls are always network-only; mailbox data is never cached here. */
-const VERSION = "3.12.3";
-const CACHE = `a8m-shell-${VERSION}`;
+const VERSION = "3.12.5";
+// Cache generation is bumped independently of the product version so a UI
+// deployment cannot be masked by an already-installed app shell.
+const CACHE = `a8m-shell-${VERSION}-20261202`;
 const SHELL = [
   "/",
-  "/styles.css?v=3.12.3",
-  "/features.css?v=3.12.3",
-  "/workspace.css?v=3.12.3",
-  "/cabinet-calendar.css?v=3.12.3",
-  "/features-0.7.css?v=3.12.3",
-  "/onboarding.css?v=3.12.3",
-  "/email-ui.css?v=3.12.3",
-  "/selects.css?v=3.12.3",
-  "/rtl.css?v=3.12.3",
+  "/styles.css?v=3.12.5",
+  "/features.css?v=3.12.5",
+  "/workspace.css?v=3.12.5",
+  "/cabinet-calendar.css?v=3.12.5",
+  "/features-0.7.css?v=3.12.5",
+  "/onboarding.css?v=3.12.5",
+  "/email-ui.css?v=3.12.5",
+  "/selects.css?v=3.12.5",
+  "/rtl.css?v=3.12.5",
   "/vendor/typo.js",
   "/vendor/qrcode.min.js",
   "/vendor/en_US.aff",
   "/vendor/en_US.dic",
-  "/app.js?v=3.12.3",
-  "/boot-guard.js?v=3.12.3",
-  "/sw-update.js?v=3.12.3",
+  "/app.js?v=3.12.5",
+  "/boot-guard.js?v=3.12.5",
+  "/sw-update.js?v=3.12.5",
   "/search.mjs",
   "/i18n.mjs",
   "/src/core/state.js",

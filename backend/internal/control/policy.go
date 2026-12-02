@@ -107,6 +107,9 @@ func (s *Server) policyDecision(ctx context.Context, attrs map[string]string) st
 	clientIP := net.ParseIP(attrs["client_address"])
 	authenticated := strings.TrimSpace(attrs["sasl_username"]) != ""
 	localClient := clientIP != nil && (clientIP.IsLoopback() || clientIP.IsPrivate())
+	if response := s.mailFlowPolicyDecision(ctx, attrs, authenticated, localClient); response != "" {
+		return response
+	}
 	if !authenticated && !localClient {
 		// An unauthenticated external inbound transaction must never consume a
 		// customer's outbound allowance.

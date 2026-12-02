@@ -9,204 +9,323 @@
   <link rel="icon" href="brand/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="brand/favicon-48.png" sizes="48x48" type="image/png">
   <link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
-  <link rel="stylesheet" href="./admin.css?v=3.12.3">
+  <script src="./preflight-theme.js?v=3.13.0"></script>
+  <link rel="stylesheet" href="./fonts/fonts.css">
+  <link rel="stylesheet" href="./admin.css?v=3.13.0">
+  <link rel="stylesheet" href="./portal.css?v=3.13.0">
+  <link rel="stylesheet" href="./lens.css?v=3.13.0">
+  <link rel="stylesheet" href="./portal-bridge.css?v=3.13.0">
+  <link rel="stylesheet" href="./ai-governance.css?v=3.13.0">
 </head>
 <body>
-  <svg class="icon-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-drive" viewBox="0 0 24 24"><path d="M4 14.5 6.5 5h11L20 14.5M4 14.5h16V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="17" cy="17.2" r="1" fill="currentColor"/></symbol>
-<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
+  <script src="./preflight-nav.js?v=3.13.0"></script>
+  <a class="skip-link" href="#viewRoot">Skip to main content</a>
+  <svg class="icon-sprite sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-drive" viewBox="0 0 24 24"><path d="M4 14.5 6.5 5h11L20 14.5M4 14.5h16V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4.5Z"/><circle cx="17" cy="17.2" r="1"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 20c.5-3.4 2.6-5.2 5.5-5.2s5 1.8 5.5 5.2"/><path d="M16 5.2a3.4 3.4 0 0 1 0 6.6M17.5 14.9c2 .5 3.2 2.1 3.5 4.6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.7-4 3-6 7-6s6.3 2 7 6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 5 3 3v2h-4v6l-1 2-1-2v-6H7v-2l3-3-1-5Z"/></symbol>
     <symbol id="i-group" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M2.5 19c.4-3 2.3-4.7 5.5-4.7s5.1 1.7 5.5 4.7M14 14.8c2.7-.3 4.6 1.1 5 3.7"/></symbol>
-    <symbol id="i-tree" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="5" rx="1.4"/><rect x="2.5" y="16" width="7" height="5" rx="1.4"/><rect x="14.5" y="16" width="7" height="5" rx="1.4"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="5" rx="1.2"/><rect x="2.5" y="16" width="7" height="5" rx="1.2"/><rect x="14.5" y="16" width="7" height="5" rx="1.2"/><path d="M12 8v4M6 16v-4h12v4"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.4 3.8 5.4 3.8 9S14.5 18.6 12 21c-2.5-2.4-3.8-5.4-3.8-9S9.5 5.4 12 3Z"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.4c0 4.4 2.7 8 7 9.6 4.3-1.6 7-5.2 7-9.6V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="9" r="4.5"/><path d="m12 12 8 8M17 17l2-2M14 14l2-2"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
-    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M6 8h12v5a6 6 0 0 1-12 0Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M6 8h12v5a6 6 0 0 1-12 0Z"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8"/><path d="M18 14v4a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V8a1.5 1.5 0 0 1 1.5-1.5H10"/></symbol>
     <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3.5 13.7 9l5.5 1.7-5.5 1.7L12 18l-1.7-5.6L4.8 10.7 10.3 9 12 3.5Z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
-    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.1"/><circle cx="4.5" cy="12" r="1.1"/><circle cx="4.5" cy="18" r="1.1"/></symbol>
     <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5.5A1.5 1.5 0 0 1 5.5 4h8A1.5 1.5 0 0 1 15 5.5V21M15 9h3.5A1.5 1.5 0 0 1 20 10.5V21M2 21h20M7 8h4M7 12h4M7 16h4"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17M8 13h2M14 13h2M8 17h2M14 17h2"/></symbol>
     <symbol id="i-location" viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="1"/><path d="M15 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 18-7-7 18-2.5-7.5L3 11Z"/></symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="1.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2.3 6.7M4 5v6h6"/></symbol>
     <symbol id="i-devices" viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="10" rx="1.5"/><path d="M7 18h5M9.5 14v4M18 8h3v12h-3z"/></symbol>
-    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16l2 8v6H2v-6l2-8Z"/><path d="M2 13h6l1.5 3h5L16 13h6"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17.5v.5"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 20h18M6 20v-7M11 20V5M16 20v-10M21 20V9"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v6M12 7.2v.1"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   </svg>
 
-  <main id="loginView" class="login-shell" hidden>
-    <div class="login-brand">
-      <div class="brand-lockup">
-        <span class="brand-mark"><img src="brand/icon-512.png" alt="" width="33" height="33"></span>
-        <img class="admin-brand-logo" src="brand/logo-white.png" alt="Alt8Mail" width="88" height="22"><b>Admin</b>
-      </div>
-      <div class="login-hero-copy">
-        <span class="eyebrow">Enterprise control plane</span>
-        <h1>Run your organization with confidence.</h1>
-        <p>Identity, access, mail policy and audit for every user — in one secure administration console.</p>
-        <div class="login-proof">
-          <div><svg class="icon"><use href="#i-shield"/></svg><span><b>Policy-first</b><small>Security defaults enforced in PostgreSQL</small></span></div>
-          <div><svg class="icon"><use href="#i-users"/></svg><span><b>Role-based</b><small>Granular delegated administration</small></span></div>
-          <div><svg class="icon"><use href="#i-list"/></svg><span><b>Auditable</b><small>Every change recorded with actor and IP</small></span></div>
+  <main id="loginView" class="login" hidden>
+    <section class="login-brand" aria-label="Alt8Mail Admin portal">
+      <div class="login-top">
+        <img class="mark" src="brand/icon-512.png" alt="" width="28" height="28">
+        <div class="login-top-copy">
+          <img src="brand/logo-white.png" alt="Alt8Mail" width="80" height="20">
+          <span>Admin portal</span>
         </div>
       </div>
-      <p class="login-foot">Alt8Mail · Staging control plane</p>
-    </div>
-    <div class="login-panel">
+      <div class="login-statement">
+        <span class="eyebrow">Administration</span>
+        <h1>Mail administration for your organization.</h1>
+        <p>Users, domains, mail policy and audit in one console. Every administrator action is recorded.</p>
+        <div class="login-labels"><span>Identity</span><span>Mail policy</span><span>Audit</span></div>
+      </div>
+      <div class="login-system">
+        <span class="sys-state"><span class="dot good"></span>All systems operational</span>
+        <span>Secure admin session · audited access</span>
+      </div>
+    </section>
+    <section class="login-panel">
       <div class="login-card">
+        <div class="login-card-top">
+          <span class="badge">Administration</span>
+          <label class="login-lang">
+            <svg class="icon-sm" aria-hidden="true"><use href="#i-globe"/></svg>
+            <select class="login-lang-select" id="loginLanguageSelect" aria-label="Language"></select>
+          </label>
+        </div>
         <div id="loginStep">
-          <span class="eyebrow dark">Administration console</span>
           <h2>Sign in</h2>
-          <p class="muted">Use your Alt8Mail account. Admin access requires an owner, admin or delegated role.</p>
-          <label class="field login-language"><span>Language</span><select id="loginLanguageSelect"></select></label>
-          <form id="adminLoginForm" autocomplete="on">
-            <label class="field"><span>Work email</span><input id="adminEmail" type="email" name="email" autocomplete="username" placeholder="you@company.com" required></label>
-            <label class="field"><span>Password</span><input id="adminPassword" type="password" name="password" autocomplete="current-password" placeholder="Your web password" required></label>
+          <p class="login-sub">Administration console for <span class="login-org" id="loginOrgName">your organization</span>.</p>
+          <form id="adminLoginForm" class="login-form" autocomplete="on">
+            <div class="login-field">
+              <label for="adminEmail">Work email</label>
+              <input class="input" id="adminEmail" type="email" name="email" autocomplete="username" placeholder="you@company.com" required>
+            </div>
+            <div class="login-field">
+              <label for="adminPassword">Password</label>
+              <input class="input" id="adminPassword" type="password" name="password" autocomplete="current-password" placeholder="Your web password" required>
+            </div>
             <p id="loginError" class="form-error" hidden></p>
-            <button class="btn primary wide" id="loginSubmit" type="submit">Continue <svg class="icon"><use href="#i-chevron-right"/></svg></button>
+            <button class="btn primary wide" id="loginSubmit" type="submit">Continue <svg class="icon-sm"><use href="#i-chevron-right"/></svg></button>
           </form>
-          <p class="legal">Protected by tenant policy, rate limits and audit. Need access? Contact an organization owner.</p>
+          <div id="ssoBlock" class="login-sso" hidden>
+            <div class="login-divider"><span>or</span></div>
+            <div id="ssoButtons" class="login-sso-buttons"></div>
+            <p id="ssoNote" class="login-sso-note" hidden></p>
+          </div>
+          <p class="login-help">Access is governed by your organization&rsquo;s policy. Need access? Contact an organization owner.</p>
         </div>
         <div id="mfaStep" hidden>
-          <button class="back-link" id="mfaBack" type="button">← Back to sign in</button>
-          <span class="eyebrow dark">Second factor</span>
-          <h2>Verify it’s you</h2>
-          <p class="muted" id="mfaCopy">Enter the six-digit code from your authenticator app.</p>
-          <form id="mfaForm">
-            <label class="field"><span>Authenticator code</span><input id="mfaCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label>
+          <button class="link-quiet" id="mfaBack" type="button">&larr; Back to sign in</button>
+          <h2>Verify it&rsquo;s you</h2>
+          <p class="login-sub" id="mfaCopy">Enter the six-digit code from your authenticator app.</p>
+          <form id="mfaForm" class="login-form">
+            <div class="login-field">
+              <label for="mfaCode">Authenticator code</label>
+              <input class="input" id="mfaCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+            </div>
             <p id="mfaError" class="form-error" hidden></p>
             <button class="btn primary wide" id="mfaSubmit" type="submit">Verify and open console</button>
           </form>
-          <button class="text-button" id="useRecoveryBtn" type="button">Use a recovery code instead</button>
+          <button class="link-quiet" id="useRecoveryBtn" type="button">Use a recovery code instead</button>
         </div>
+        <div class="login-foot"><span>Alt8Mail Admin portal</span><span>Password &middot; MFA &middot; audited</span></div>
       </div>
-    </div>
+    </section>
   </main>
 
-  <div id="adminApp" class="app-shell" hidden>
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-head">
-        <div class="brand-lockup compact">
-          <span class="brand-mark"><img src="brand/icon-512.png" alt="" width="33" height="33"></span>
-          <img class="admin-brand-logo" src="brand/logo-white.png" alt="Alt8Mail" width="88" height="22"><b>Admin</b>
+  <div id="adminApp" class="app app-shell" hidden>
+    <aside class="rail sidebar" id="sidebar" aria-label="Administration navigation">
+      <div class="rail-brand">
+        <img class="rail-brand-icon" src="brand/icon-512.png" alt="" width="27" height="27">
+        <div class="rail-brand-copy">
+          <img src="brand/logo-white.png" alt="Alt8Mail" width="76" height="19">
+          <span>Admin portal</span>
         </div>
-        <button class="icon-button sidebar-close" id="sidebarClose" type="button" aria-label="Close navigation"><svg class="icon"><use href="#i-x"/></svg></button>
+        <button class="icon-btn rail-collapse" id="navCollapse" type="button" aria-label="Collapse navigation" aria-expanded="true" title="Collapse navigation"><svg class="icon-sm"><use href="#i-chevron-left"/></svg></button>
+        <button class="icon-btn rail-close" id="sidebarClose" type="button" aria-label="Close navigation"><svg class="icon"><use href="#i-x"/></svg></button>
       </div>
-      <div class="tenant-mini">
-        <span class="tenant-avatar" id="tenantAvatar">M</span>
-        <span class="tenant-mini-copy"><small>Organization</small><b id="tenantNameMini">Alt8Mail</b></span>
-        <button class="tenant-switch" id="tenantSwitchMini" type="button" aria-label="Switch organization"><svg class="icon"><use href="#i-chevron-down"/></svg></button>
-      </div>
-      <nav class="nav" aria-label="Administration sections">
-        <div class="nav-group">
-          <span class="nav-label">Workspace</span>
-          <a class="nav-link" href="#/overview" data-view="overview" data-permission="tenant.read"><svg class="icon"><use href="#i-grid"/></svg><span>Overview</span></a>
-          <a class="nav-link" href="#/users" data-view="users" data-permission="users.read"><svg class="icon"><use href="#i-users"/></svg><span>Users</span><em id="navUserCount"></em></a>
-          <a class="nav-link" href="#/groups" data-view="groups" data-permission="groups.read"><svg class="icon"><use href="#i-group"/></svg><span>Groups</span></a>
-          <a class="nav-link" href="#/resources" data-view="resources" data-permission="resources.read"><svg class="icon"><use href="#i-calendar"/></svg><span>Resources</span></a>
-          <a class="nav-link" href="#/team-inboxes" data-view="team-inboxes" data-permission="groups.read"><svg class="icon"><use href="#i-users"/></svg><span>Team inboxes</span></a>
-          <a class="nav-link" href="#/org-units" data-view="org-units" data-permission="orgunits.read"><svg class="icon"><use href="#i-tree"/></svg><span>Org units</span></a>
-          <a class="nav-link" href="#/domains" data-view="domains" data-permission="domains.read"><svg class="icon"><use href="#i-globe"/></svg><span>Domains</span><em id="navDomainState"></em></a>
-          <a class="nav-link" href="#/migration" data-view="migration" data-permission="users.read"><svg class="icon"><use href="#i-refresh"/></svg><span>Migration</span></a>
-          <a class="nav-link" href="#/trace" data-view="trace" data-permission="mailflow.read"><svg class="icon"><use href="#i-search"/></svg><span>Message trace</span></a>
-          <a class="nav-link" href="#/reports" data-view="reports" data-permission="reports.read"><svg class="icon"><use href="#i-grid"/></svg><span>Mail reports</span></a>
-          <a class="nav-link" href="#/rules" data-view="rules" data-permission="mailflow.read"><svg class="icon"><use href="#i-shield"/></svg><span>Transport rules</span></a>
-          <a class="nav-link" href="#/connectors" data-view="connectors" data-permission="mailflow.read"><svg class="icon"><use href="#i-plug"/></svg><span>Connectors</span></a>
-        </div>
-        <div class="nav-group">
-          <span class="nav-label">Governance</span>
-          <a class="nav-link" href="#/roles" data-view="roles" data-permission="roles.read"><svg class="icon"><use href="#i-key"/></svg><span>Roles &amp; access</span></a>
-          <a class="nav-link" href="#/provisioning" data-view="provisioning" data-permission="roles.manage"><svg class="icon"><use href="#i-refresh"/></svg><span>Provisioning</span></a>
-          <a class="nav-link" href="#/policies" data-view="policies" data-permission="policies.read"><svg class="icon"><use href="#i-sliders"/></svg><span>Policies</span></a>
-          <a class="nav-link" href="#/addons" data-view="addons" data-permission="policies.read"><svg class="icon"><use href="#i-plug"/></svg><span>Add-ons</span></a>
-          <a class="nav-link" href="#/storage" data-view="storage" data-permission="policies.read"><svg class="icon"><use href="#i-drive"/></svg><span>Storage</span></a>
-          <a class="nav-link" href="#/ai" data-view="ai" data-permission="policies.read"><svg class="icon"><use href="#i-sparkles"/></svg><span>AI assistant</span></a>
-          <a class="nav-link" href="#/quarantine" data-view="quarantine" data-permission="users.security"><svg class="icon"><use href="#i-alert"/></svg><span>Quarantine</span></a>
-          <a class="nav-link" href="#/audit" data-view="audit" data-permission="audit.read"><svg class="icon"><use href="#i-list"/></svg><span>Audit log</span></a>
-          <a class="nav-link" href="#/compliance" data-view="compliance" data-permission="legal.read"><svg class="icon"><use href="#i-shield"/></svg><span>Compliance</span></a>
-          <a class="nav-link" href="#/integrations" data-view="integrations" data-permission="siem.read"><svg class="icon"><use href="#i-globe"/></svg><span>Integrations</span></a>
-        </div>
-        <div class="nav-group" id="enterpriseNav" hidden>
-          <span class="nav-label">Enterprise</span>
-          <a class="nav-link" href="#/enterprise-features" data-view="enterprise-features"><svg class="icon"><use href="#i-sparkles"/></svg><span>Enterprise features</span></a>
-          <a class="nav-link" href="#/analytics" data-view="analytics" data-permission="analytics.read"><svg class="icon"><use href="#i-grid"/></svg><span>Analytics</span></a>
-          <a class="nav-link" href="#/crm" data-view="crm" data-permission="crm.read"><svg class="icon"><use href="#i-users"/></svg><span>CRM sync</span></a>
-          <a class="nav-link" href="#/workspace" data-view="workspace" data-permission="groups.read"><svg class="icon"><use href="#i-mail"/></svg><span>Workspace features</span></a>
-          <a class="nav-link" href="#/mcp" data-view="mcp" data-permission="policies.read"><svg class="icon"><use href="#i-plug"/></svg><span>MCP governance</span></a>
-          <a class="nav-link" href="#/identity" data-view="identity" data-permission="policies.read"><svg class="icon"><use href="#i-shield"/></svg><span>Identity &amp; SSO</span></a>
-          <a class="nav-link" href="#/support-ops" data-view="support-ops" data-permission="tenant.read"><svg class="icon"><use href="#i-alert"/></svg><span>Support operations</span></a>
-          <a class="nav-link" href="#/backup" data-view="backup" data-permission="tenant.read"><svg class="icon"><use href="#i-drive"/></svg><span>Backup &amp; restore</span></a>
-        </div>
-        <div class="nav-group" id="systemNav" hidden>
-          <span class="nav-label">System</span>
-          <a class="nav-link" href="#/tenants" data-view="tenants"><svg class="icon"><use href="#i-building"/></svg><span>Organizations</span></a>
-        </div>
+
+      <button class="org-switch" id="tenantPicker" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Switch organization" title="Switch organization">
+        <span class="org-mark" id="tenantAvatar">A</span>
+        <span class="org-switch-copy"><small>Organization</small><b id="tenantNameMini">Alt8Mail</b></span>
+        <svg class="icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+      </button>
+
+      <nav class="rail-nav" id="nav" aria-label="Administration sections">
+        <section class="nav-group" data-group="home" data-icon="grid" data-label="Home" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/overview" data-view="overview" data-permission="tenant.read"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><span>Dashboard</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="directory" data-icon="users" data-label="Directory &amp; Identity" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/users" data-view="users" data-permission="users.read"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>Users</span><em id="navUserCount"></em></a>
+            <a class="nav-item nav-link" href="#/groups" data-view="groups" data-permission="groups.read"><svg class="icon" aria-hidden="true"><use href="#i-group"/></svg><span>Groups</span></a>
+            <a class="nav-item nav-link" href="#/team-inboxes" data-view="team-inboxes" data-permission="groups.read"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>Team inboxes</span></a>
+            <a class="nav-item nav-link" href="#/org-units" data-view="org-units" data-permission="orgunits.read"><svg class="icon" aria-hidden="true"><use href="#i-tree"/></svg><span>Org units</span></a>
+            <a class="nav-item nav-link" href="#/resources" data-view="resources" data-permission="resources.read"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>Resources</span></a>
+            <a class="nav-item nav-link" href="#/identity" data-view="identity" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Identity &amp; SSO</span></a>
+            <a class="nav-item nav-link" href="#/provisioning" data-view="provisioning" data-permission="roles.manage"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Provisioning</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="mail" data-icon="mail" data-label="Mail Management" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/domains" data-view="domains" data-permission="domains.read"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Domains</span><em id="navDomainState"></em></a>
+            <a class="nav-item nav-link" href="#/remote-domains" data-view="remote-domains" data-permission="mailflow.read" data-enterprise-only="remote_domains"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span>Remote domains</span></a>
+            <a class="nav-item nav-link" href="#/mail-flow" data-view="mail-flow" data-permission="mailflow.read" data-enterprise-only="mail_flow"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Mail flow</span></a>
+            <a class="nav-item nav-link" href="#/trace" data-view="trace" data-permission="mailflow.read"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Message trace</span></a>
+            <a class="nav-item nav-link" href="#/quarantine" data-view="quarantine" data-permission="users.security"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span>Quarantine</span></a>
+            <a class="nav-item nav-link" href="#/connectors" data-view="connectors" data-permission="mailflow.read" data-enterprise-only="connectors"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Connectors</span></a>
+            <a class="nav-item nav-link" href="#/rules" data-view="rules" data-permission="mailflow.read" data-enterprise-only="transport_rules"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Transport rules</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="governance" data-icon="shield" data-label="Governance" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/audit" data-view="audit" data-permission="audit.read"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>Audit log</span></a>
+            <a class="nav-item nav-link" href="#/policies" data-view="policies" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Policies</span></a>
+            <a class="nav-item nav-link" href="#/roles" data-view="roles" data-permission="roles.read"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span>Roles &amp; access (RBAC)</span></a>
+            <a class="nav-item nav-link" href="#/compliance" data-view="compliance" data-permission="legal.read"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Compliance</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="migration" data-icon="refresh" data-label="Migration" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/migration" data-view="migration" data-permission="users.read"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Migration batches</span></a>
+            <a class="nav-item nav-link" href="#/migration-endpoints" data-view="migration-endpoints" data-permission="users.read"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Endpoints</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="reports" data-icon="chart" data-label="Reports" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/reports" data-view="reports" data-permission="reports.read"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Mail reports</span></a>
+            <a class="nav-item nav-link" href="#/analytics" data-view="analytics" data-permission="analytics.read"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><span>Analytics</span></a>
+            <a class="nav-item nav-link" href="#/migration-reports" data-view="migration-reports" data-permission="users.read"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>Migration reports</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="integrations" data-icon="plug" data-label="Integrations" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/integrations" data-view="integrations" data-permission="siem.read"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Integrations</span></a>
+            <a class="nav-item nav-link" href="#/crm" data-view="crm" data-permission="crm.read"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>CRM sync</span></a>
+            <a class="nav-item nav-link" href="#/backup" data-view="backup" data-permission="tenant.read"><svg class="icon" aria-hidden="true"><use href="#i-drive"/></svg><span>Backup &amp; restore</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" data-group="workspace" data-icon="layers" data-label="Workspace" data-open="true">
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/ai" data-view="ai" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg><span>AI assistant</span></a>
+            <a class="nav-item nav-link" href="#/ai-governance" data-view="ai-governance" data-permission="policies.read" data-enterprise-only="ai_governance"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>AI governance</span></a>
+            <a class="nav-item nav-link" href="#/storage" data-view="storage" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-drive"/></svg><span>Storage</span></a>
+            <a class="nav-item nav-link" href="#/mcp" data-view="mcp" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>MCP governance</span></a>
+            <a class="nav-item nav-link" href="#/addons" data-view="addons" data-permission="policies.read"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add-ons</span></a>
+          </div>
+        </section>
+
+        <section class="nav-group" id="systemNav" data-group="system" data-icon="building" data-label="System" data-open="true" hidden>
+          <div class="nav-items">
+            <a class="nav-item nav-link" href="#/tenants" data-view="tenants"><svg class="icon" aria-hidden="true"><use href="#i-building"/></svg><span>Organizations</span></a>
+          </div>
+        </section>
       </nav>
-      <div class="sidebar-foot">
-        <a class="nav-link" href="#/settings" data-view="settings" data-permission="tenant.read"><svg class="icon"><use href="#i-building"/></svg><span>Organization settings</span></a>
-        <div class="admin-chip">
-          <span class="avatar" id="adminAvatar">A</span>
-          <span class="admin-chip-copy"><b id="adminName">Admin</b><small id="adminAccountEmail">admin@a8m.test</small></span>
-          <button class="icon-button" id="profileMenuBtn" type="button" aria-label="Account menu"><svg class="icon"><use href="#i-more"/></svg></button>
+
+      <div class="rail-foot">
+        <a class="nav-item nav-link rail-settings" href="#/settings" data-view="settings" data-permission="tenant.read"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
+        <div class="rail-user">
+          <span class="avatar" id="adminAvatar" aria-hidden="true">A</span>
+          <span class="rail-user-copy"><b id="adminName">Admin</b><small id="adminAccountEmail">admin@a8m.test</small></span>
+          <button class="icon-btn" id="profileMenuBtn" type="button" aria-label="Account menu"><svg class="icon-sm"><use href="#i-more"/></svg></button>
         </div>
       </div>
     </aside>
 
-    <div class="app-main">
+    <div class="nav-scrim" id="navScrim"></div>
+
+    <div class="workspace app-main">
       <header class="topbar">
-        <button class="icon-button menu-button" id="menuButton" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-list"/></svg></button>
-        <div class="topbar-tenant">
-          <span class="eyebrow">Administration</span>
-          <button class="tenant-picker" id="tenantPicker" type="button"><span id="topTenantName">Alt8Mail</span><span class="status-dot" id="tenantStatusDot"></span><svg class="icon"><use href="#i-chevron-down"/></svg></button>
+        <button class="icon-btn menu-btn menu-button" id="menuButton" type="button" aria-label="Open navigation"><svg class="icon"><use href="#i-list"/></svg></button>
+        <div class="scope-path">
+          <span class="scope-label">Administration</span>
+          <span class="slash" aria-hidden="true">/</span>
+          <button class="scope-org" id="topOrgSwitch" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Switch organization">
+            <svg class="icon-sm" aria-hidden="true"><use href="#i-building"/></svg>
+            <span id="topTenantName">Alt8Mail</span>
+            <span class="status-dot" id="tenantStatusDot"></span>
+            <svg class="icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </button>
+          <span class="env-tag" id="envTag">Production</span>
+          <span class="plan-badge" id="planBadge">Community</span>
         </div>
-        <div class="topbar-actions">
-          <div class="command-search" id="commandSearch"><svg class="icon"><use href="#i-search"/></svg><input id="globalSearch" type="search" placeholder="Search users, groups…" aria-label="Global search"><kbd>⌘K</kbd></div>
-          <select class="language-select" id="adminLanguageSelect" aria-label="Language"></select>
-          <button class="icon-button" id="themeToggle" type="button" aria-label="Toggle theme"><svg class="icon theme-sun"><use href="#i-sun"/></svg><svg class="icon theme-moon"><use href="#i-moon"/></svg></button>
-          <button class="icon-button" id="securityButton" type="button" aria-label="My security"><svg class="icon"><use href="#i-shield"/></svg></button>
+
+        <div class="topbar-search" id="commandSearch">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="globalSearch" type="search" placeholder="Search users, domains, settings&hellip;" aria-label="Search administration">
+          <kbd>&#8984;K</kbd>
+        </div>
+
+        <div class="top-actions">
+          <button class="icon-btn mobile-search" id="mobileSearch" type="button" aria-label="Search administration"><svg class="icon"><use href="#i-search"/></svg></button>
+          <button class="icon-btn" id="securityButton" type="button" aria-label="My security"><svg class="icon"><use href="#i-shield"/></svg></button>
+          <select class="language-select select" id="adminLanguageSelect" aria-label="Language"></select>
+          <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle theme"><svg class="icon theme-sun"><use href="#i-sun"/></svg><svg class="icon theme-moon"><use href="#i-moon"/></svg></button>
         </div>
       </header>
-      <main id="viewRoot" class="view-root" tabindex="-1"></main>
+
+      <div class="systembar">
+        <span class="sys-item"><span class="dot good"></span><strong>Mail flow normal</strong></span>
+        <span class="sys-item hide-mobile"><span class="dot"></span><span id="sysUsers">Directory sync current</span></span>
+        <span class="sys-item hide-mobile"><span class="dot"></span><span id="sysRegion">Region</span></span>
+        <span class="sys-item"><span class="dot"></span><span id="sysAudit">Last audit</span></span>
+        <button class="link-action sys-link" id="sysStatusButton" type="button" data-action="system-status">System status &rarr;</button>
+      </div>
+
+      <main id="viewRoot" class="view view-root" tabindex="-1"></main>
     </div>
   </div>
 
   <div id="modalRoot"></div>
   <div id="drawerRoot"></div>
+  <div id="lensDrawerRoot" hidden></div>
+  <div id="dockRoot"></div>
+  <div id="overlayRoot"></div>
   <div id="toastRoot" class="toast-root" aria-live="polite"></div>
   <div id="commandPalette" class="command-palette" hidden></div>
 
-  <script src="./i18n.js?v=3.12.3" defer></script>
-  <script src="./import.js?v=3.12.3" defer></script>
-  <script src="./users-page.js?v=3.12.3" defer></script>
-  <script src="./import-views.js?v=3.12.3" defer></script>
-  <script src="./migration-views.js?v=3.12.3" defer></script>
-  <script src="./migration-wizard.js?v=3.12.3" defer></script>
-  <script src="./resources-views.js?v=3.12.3" defer></script>
-  <script src="./trace-views.js?v=3.12.3" defer></script>
-  <script src="./reports-views.js?v=3.12.3" defer></script>
-  <script src="./rules-views.js?v=3.12.3" defer></script>
-  <script src="./connectors-views.js?v=3.12.3" defer></script>
-  <script src="./admin.js?v=3.12.3" defer></script>
+  <script src="./i18n.js?v=3.13.0" defer></script>
+  <script src="./import.js?v=3.13.0" defer></script>
+  <script src="./users-page.js?v=3.13.0" defer></script>
+  <script src="./import-views.js?v=3.13.0" defer></script>
+  <script src="./migration-views.js?v=3.13.0" defer></script>
+  <script src="./migration-wizard.js?v=3.13.0" defer></script>
+  <script src="./resources-views.js?v=3.13.0" defer></script>
+  <script src="./trace-views.js?v=3.13.0" defer></script>
+  <script src="./reports-views.js?v=3.13.0" defer></script>
+  <script src="./rules-views.js?v=3.13.0" defer></script>
+  <script src="./domain-detail.js?v=3.13.0" defer></script>
+  <script src="./remote-domains.js?v=3.13.0" defer></script>
+  <script src="./mail-flow.js?v=3.13.0" defer></script>
+  <script src="./enterprise-showcase.js?v=3.13.0" defer></script>
+  <script src="./connectors-views.js?v=3.13.0" defer></script>
+  <script src="./admin.js?v=3.13.0" defer></script>
+  <script src="./lens.js?v=3.13.0" defer></script>
+  <script src="./ai-page.js?v=3.13.0" defer></script>
+  <script src="./ai-governance.js?v=3.13.0" defer></script>
+  <script src="./audit-page.js?v=3.13.0" defer></script>
+  <script src="./add-user.js?v=3.13.0" defer></script>
+  <script src="./dashboard.js?v=3.13.0" defer></script>
+  <script src="./portal-shell.js?v=3.13.0" defer></script>
 </body>
 </html>

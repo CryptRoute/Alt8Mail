@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "Frase de contraseña para exportación PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Utilice al menos 8 caracteres. Necesitará esta frase de contraseña al importar el paquete descargado en su navegador.",
   "ui.settings.server-key-export-confirm": "Exportar clave privada",
-  "ui.settings.server-key-export-downloaded": "Clave privada exportada"
+  "ui.settings.server-key-export-downloaded": "Clave privada exportada",
+  "mail.recall.title": "Mensaje de recordatorio",
+  "mail.recall.body": "¿Recordar este mensaje de los destinatarios internos? Los destinatarios externos no se pueden recordar.",
+  "mail.recall.confirm": "Recordar",
+  "mail.recall.requested": "Retiro solicitado",
+  "mail.recall.partial": "Recuerdo parcialmente completado",
+  "mail.recall.external": "La recuperación solo está disponible para los mensajes enviados dentro de su organización.",
+  "mail.recall.toast": "Buzón {count} recuperado",
+  "mail.recall.toastPlural": "Buzones {count} retirados"
 }

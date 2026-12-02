@@ -19,10 +19,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/auth"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/config"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/connectorcrypto"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/enterprise"
+	"github.com/CryptRoute/Alt8Mail/backend/internal/geoip"
 	serveri18n "github.com/CryptRoute/Alt8Mail/backend/internal/i18n"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/licensing"
 	weblocales "github.com/CryptRoute/Alt8Mail/backend/internal/locales"
@@ -63,6 +65,9 @@ type Server struct {
 	reportStateMu        sync.Mutex
 	reportWorkersStarted bool
 	reportWake           chan struct{}
+	analyticsEmitter     *analytics.Emitter
+	analyticsWorker      *analytics.Worker
+	analyticsStarted     sync.Once
 	connectorKey         string
 	webAuthn             *webauthn.WebAuthn
 	realtime             *realtimeHub
@@ -87,6 +92,8 @@ type Server struct {
 	aiBudgetMu           sync.RWMutex
 	aiBudgetCheckHook    enterprise.AIBudgetCheck
 	aiUsageHook          enterprise.AIRecordUsage
+	aiGovMu              sync.RWMutex
+	aiGovHooks           enterprise.AIGovernanceHooks
 	officeAIEnabledHook  func(context.Context, enterprise.Principal) bool
 	brandingPublicHook   func(enterprise.BrandingFields) map[string]any
 	brandingValidateHook func(context.Context, string, []string) []string
@@ -125,6 +132,11 @@ type Server struct {
 	localePolicyCache  weblocales.Policy
 	localePolicyAt     time.Time
 	localePolicyLoader func(context.Context) (weblocales.Policy, error)
+
+	geoIP *geoip.Resolver
+
+	samlMetadataMu    sync.Mutex
+	samlMetadataCache map[string]adminSAMLMetadataCacheEntry
 }
 
 type Options struct {
@@ -158,6 +170,11 @@ func New(opts Options) *Server {
 		licenseNow:      time.Now,
 		connectorKey:    connectorcrypto.LoadKey(opts.Config.ConnectorSecret, opts.Config.ConnectorSecretFile),
 	}
+	if opts.Store != nil && opts.Store.DB != nil {
+		server.analyticsEmitter = analytics.NewEmitter(opts.Store.DB, opts.Logger, opts.Config.SessionSecret)
+	}
+	server.geoIP = geoip.New(opts.Config.GeoIPDBPath)
+	server.samlMetadataCache = map[string]adminSAMLMetadataCacheEntry{}
 	if bundle, err := serveri18n.New(); err != nil {
 		if opts.Logger != nil {
 			opts.Logger.Warn("server i18n catalogs unavailable; using English fallback", "err", err)
@@ -277,7 +294,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/onboarding", s.requireUser(s.getOnboarding))
 	mux.HandleFunc("POST /api/onboarding/complete", s.requireUser(s.completeOnboarding))
 	mux.HandleFunc("GET /api/bootstrap", s.requireUser(s.bootstrap))
+	mux.HandleFunc("GET /api/ai/config", s.requireUser(s.getAIConfig))
 	mux.HandleFunc("GET /api/entitlements", s.requireUser(s.getEntitlements))
+	mux.HandleFunc("GET /api/analytics/v1/summary", s.analyticsAPIKeyHandler)
 	mux.HandleFunc("GET /api/office/config", s.requireUser(s.officeConfig))
 	s.registerOfficeDocumentRoutes(mux)
 	mux.HandleFunc("GET /office-editor", s.officeEditorHost)
@@ -343,6 +362,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/labels/{id}", s.requireUser(s.deleteMailLabel))
 	mux.HandleFunc("GET /api/messages", s.requireUser(s.getMessages))
 	mux.HandleFunc("PATCH /api/messages/{id}", s.requireUser(s.patchMessage))
+	mux.HandleFunc("POST /api/messages/{id}/recall", s.requireUser(s.recallMessage))
 	mux.HandleFunc("POST /api/messages/read", s.requireUser(s.markRead))
 	mux.HandleFunc("POST /api/messages/actions", s.requireUser(s.messageActions))
 	mux.HandleFunc("GET /api/messages/{id}/trust", s.requireUser(s.messageTrust))
@@ -1714,10 +1734,29 @@ func hashToken(token string) string {
 }
 
 func clientIP(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" && isLoopback(r.RemoteAddr) {
-		first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
-		if net.ParseIP(first) != nil {
-			return first
+	// Both services bind behind nginx (and sometimes a Cloudflare tunnel), so
+	// the socket peer is a private proxy address. Prefer edge-provided client
+	// headers, but only when the request actually came from a local/private
+	// proxy so a direct public client cannot spoof its own audit location.
+	if isTrustedProxy(r.RemoteAddr) {
+		for _, header := range []string{"CF-Connecting-IP", "True-Client-IP"} {
+			if candidate := strings.TrimSpace(r.Header.Get(header)); net.ParseIP(candidate) != nil {
+				return candidate
+			}
+		}
+		// X-Forwarded-For keeps the original client first. nginx preserves the
+		// upstream chain, so this is more accurate than X-Real-IP when an edge
+		// proxy (Cloudflare, load balancer) sits in front of the origin.
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+			for _, raw := range strings.Split(forwarded, ",") {
+				candidate := strings.TrimSpace(raw)
+				if net.ParseIP(candidate) != nil {
+					return candidate
+				}
+			}
+		}
+		if candidate := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(candidate) != nil {
+			return candidate
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -1725,6 +1764,15 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func isTrustedProxy(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
 
 func isLoopback(remote string) bool {

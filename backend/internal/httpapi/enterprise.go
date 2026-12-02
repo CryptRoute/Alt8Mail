@@ -394,7 +394,8 @@ func (h enterpriseHost) AISettings(ctx context.Context, tenantID string) (enterp
 	}
 	return enterprise.AISettings{
 		TenantID: settings.TenantID, Enabled: settings.Enabled, Provider: settings.Provider,
-		Endpoint: settings.Endpoint, Model: settings.Model, APIKey: settings.APIKey,
+		ProviderLabel: aiProviderName(settings.Provider, settings.ProviderLabel),
+		Endpoint:      settings.Endpoint, Model: settings.Model, APIKey: settings.APIKey,
 		MaxTokens: settings.MaxTokens, Temperature: settings.Temperature,
 		SystemPrompt: settings.SystemPrompt, TimeoutSeconds: settings.TimeoutSeconds,
 		MonthlyBudgetCents: settings.MonthlyBudgetCents, TriageAutoLabel: settings.TriageAutoLabel,
@@ -405,7 +406,8 @@ func (h enterpriseHost) AISettings(ctx context.Context, tenantID string) (enterp
 func (h enterpriseHost) CallAI(ctx context.Context, settings enterprise.AISettings, system, user string, maxTokens int, temperature float64) (string, error) {
 	return h.server.callAI(ctx, aiSettings{
 		TenantID: settings.TenantID, Enabled: settings.Enabled, Provider: settings.Provider,
-		Endpoint: settings.Endpoint, Model: settings.Model, APIKey: settings.APIKey,
+		ProviderLabel: settings.ProviderLabel,
+		Endpoint:      settings.Endpoint, Model: settings.Model, APIKey: settings.APIKey,
 		MaxTokens: settings.MaxTokens, Temperature: settings.Temperature,
 		SystemPrompt: settings.SystemPrompt, TimeoutSeconds: settings.TimeoutSeconds,
 		MonthlyBudgetCents: settings.MonthlyBudgetCents, TriageAutoLabel: settings.TriageAutoLabel,
@@ -418,6 +420,12 @@ func (h enterpriseHost) RegisterAIBudgetHooks(check enterprise.AIBudgetCheck, re
 	h.server.aiBudgetCheckHook = check
 	h.server.aiUsageHook = record
 	h.server.aiBudgetMu.Unlock()
+}
+
+func (h enterpriseHost) RegisterAIGovernanceHooks(hooks enterprise.AIGovernanceHooks) {
+	h.server.aiGovMu.Lock()
+	h.server.aiGovHooks = hooks
+	h.server.aiGovMu.Unlock()
 }
 
 func (h enterpriseHost) EvaluateDLP(ctx context.Context, tenantID, subject, body string, attachments []string) (string, []string, []enterprise.DLPMatch, bool) {

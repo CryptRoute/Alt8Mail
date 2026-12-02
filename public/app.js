@@ -3516,6 +3516,32 @@ async function logout() {
   }
 }
 
+function aiConfigSignature(ai) {
+  if (!ai) return "";
+  return [Boolean(ai.enabled), ai.provider || "", ai.providerLabel || "", ai.model || "", (ai.languages || []).length, (ai.styles || []).length].join("|");
+}
+
+function startAIConfigWatch() {
+  if (state.aiConfigWatchStarted) return;
+  state.aiConfigWatchStarted = true;
+  const refresh = () => {
+    if (document.visibilityState === "hidden" || !state.user) return;
+    refreshAIConfig().catch(() => {});
+  };
+  setInterval(refresh, 60000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+}
+
+async function refreshAIConfig() {
+  const data = await api("/api/ai/config");
+  const next = data.ai || { enabled: false };
+  const signature = aiConfigSignature(next);
+  if (signature === state.aiSignature) return;
+  state.ai = next;
+  state.aiSignature = signature;
+  await loadBootstrap({ quiet: true });
+}
+
 async function loadBootstrap({ restoreDrafts = false, quiet = false } = {}) {
   const params = new URLSearchParams({
     folder: state.folder || "inbox",
@@ -3578,6 +3604,8 @@ function applyBootstrap(data, { restoreDrafts = false, quiet = false } = {}) {
   state.signatures = data.signatures || state.signatures || [];
   state.labels = data.labels || state.labels || [];
   state.ai = data.ai || { enabled: false };
+  state.aiSignature = aiConfigSignature(state.ai);
+  startAIConfigWatch();
   applyThreadMeta(data.threadMeta || []);
   state.serverNotifications = data.serverNotifications || [];
   applyUnsubscribeActions(data.unsubscribeActions || []);
@@ -5553,6 +5581,42 @@ function threadScopeMessages(thread) {
   return thread.messages.filter((message) => set.has(message.id));
 }
 
+function recallText(key, vars = {}) {
+  const value = t(`mail.recall.${key}`, vars);
+  if (value !== `mail.recall.${key}`) return value;
+  const fallback = {
+    title: "Recall message",
+    body: "Recall this message from internal recipients? External recipients cannot be recalled.",
+    confirm: "Recall",
+    requested: "Recall requested",
+    partial: "Recall partially completed",
+    external: "Recall is only available for messages sent within your organization.",
+    toast: "{count} mailbox recalled",
+    toastPlural: "{count} mailboxes recalled"
+  }[key] || key;
+  return String(fallback).replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) => Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match);
+}
+
+async function recallSentMessage(message) {
+  if (!message) return;
+  const confirmed = await appConfirm({
+    title: recallText("title"),
+    message: recallText("body"),
+    confirmLabel: recallText("confirm"),
+    tone: "danger"
+  });
+  if (!confirmed) return;
+  try {
+    const result = await api(`/api/messages/${encodeURIComponent(message.id)}/recall`, { method: "POST", body: {} });
+    const count = (result.recipients || []).filter((entry) => entry.outcome === "removed" || entry.outcome === "hidden").length;
+    showToast(result.status === "complete" ? recallText("requested") : recallText("partial"), "success");
+    if (count > 0) showToast(recallText(count === 1 ? "toast" : "toastPlural", { count }), "success");
+  } catch (error) {
+    const messageText = String(error.message || "");
+    showToast(messageText.includes("within your organization") ? recallText("external") : (error.message || recallText("partial")), "error");
+  }
+}
+
 function representativeMessage(thread) {
   if (state.folder === "sent" && !state.query) {
     const sent = thread.messages.filter((message) => message.folder === "sent");
@@ -6515,7 +6579,7 @@ const MAIL_ACCOUNT_PROVIDERS = [
   }
 ];
 
-const MAIL_PROVIDER_ASSET_VERSION = "3.12.3";
+const MAIL_PROVIDER_ASSET_VERSION = "3.12.5";
 
 function normalizeMailProviderId(value) {
   const provider = String(value || "").toLowerCase().trim();
@@ -8293,6 +8357,7 @@ function threadMessageMarkup(message, expanded) {
         <button type="button" data-reply-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>${esc(t("mail.reader.reply"))}</button>
         <button type="button" data-forward-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg>${esc(t("mail.reader.forward"))}</button>
         <button type="button" data-details="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>${esc(t("mail.reader.details"))}</button>
+        ${message.folder === "sent" ? `<button type="button" data-recall-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>${esc(recallText("confirm"))}</button>` : ""}
         <span class="thread-message-spacer"></span>
         ${unread ? `<span class="thread-unread-badge">${esc(t("mail.reader.unread"))}</span>` : ""}
       </div>
@@ -25386,7 +25451,7 @@ function openAIThread(threadId) {
 }
 
 function aiUnavailableNotice(error, fallback) {
-  if (error && (error.code === "LICENSE_FEATURE" || error.code === "FEATURE_REQUIRED")) {
+  if (error && (error.code === "LICENSE_FEATURE" || error.code === "FEATURE_REQUIRED" || error.code === "LICENSE_SEAT_REQUIRED")) {
     return `<div class="settings-gate"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><div><strong>${t("ui.settings.license-required")}</strong> ${esc(error.message || fallback)}</div></div>`;
   }
   return `<div class="settings-note">${esc((error && error.message) || fallback)}</div>`;
@@ -29450,6 +29515,8 @@ function bindEvents() {
     if (replyMessage) { event.preventDefault(); replyToMessage(messageById(replyMessage.getAttribute("data-reply-message"))); return; }
     const forwardMessageButton = target.closest("[data-forward-message]");
     if (forwardMessageButton) { event.preventDefault(); forwardMessage(messageById(forwardMessageButton.getAttribute("data-forward-message"))); return; }
+    const recallButton = target.closest("[data-recall-message]");
+    if (recallButton) { event.preventDefault(); recallSentMessage(messageById(recallButton.getAttribute("data-recall-message"))); return; }
     const replyThread = target.closest("[data-reply-thread]");
     if (replyThread) { event.preventDefault(); const thread = currentThread(); if (thread) replyToMessage(replyTarget(thread)); return; }
     const forwardThread = target.closest("[data-forward-thread]");

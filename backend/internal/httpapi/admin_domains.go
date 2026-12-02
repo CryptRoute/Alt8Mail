@@ -16,65 +16,6 @@ func validDKIMSelector(value string) bool {
 	return len(value) <= 63 && dkimSelectorPattern.MatchString(value)
 }
 
-func (s *Server) adminListDomains(w http.ResponseWriter, r *http.Request) {
-	sess := s.requireAdminSession(r)
-	rows, err := s.store.DB.Query(r.Context(), `
-		SELECT id::text, domain::text, is_primary, COALESCE(dkim_selector, ''), status,
-		       COALESCE(verification_token, ''), verified_at, mx_verified, spf_verified,
-		       dkim_verified, dmarc_verified, dmarc_policy, catch_all, last_checked_at, last_error, created_at,
-		       COALESCE(dkim_record, ''), COALESCE(dkim_key_error, ''),
-		       mta_sts_mode, mta_sts_max_age, mta_sts_verified, mta_sts_last_error
-		FROM mail_domains WHERE tenant_id = $1 ORDER BY is_primary DESC, domain
-	`, sess.ActiveTenantID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "DOMAINS", "Could not load domains")
-		return
-	}
-	defer rows.Close()
-	domains := []map[string]any{}
-	for rows.Next() {
-		var id, domain, selector, status, token, dmarcPolicy, catchAll, lastError, dkimRecord, dkimKeyError string
-		var mtaMode, mtaLastError string
-		var mtaMaxAge int
-		var isPrimary, mx, spf, dkim, dmarc, mtaVerified bool
-		var verifiedAt, lastChecked, created *time.Time
-		if rows.Scan(&id, &domain, &isPrimary, &selector, &status, &token, &verifiedAt, &mx, &spf, &dkim, &dmarc, &dmarcPolicy, &catchAll, &lastChecked, &lastError, &created, &dkimRecord, &dkimKeyError,
-			&mtaMode, &mtaMaxAge, &mtaVerified, &mtaLastError) == nil {
-			mailReady := (status == "verified" || status == "manual") && mx && spf && dkim && dmarc
-			policy := mtaSTSPolicy{Domain: domain, Mode: mtaMode, MaxAge: mtaMaxAge, MailHost: s.cfg.MailHostname}
-			entry := map[string]any{
-				"id": id, "domain": domain, "isPrimary": isPrimary, "dkimSelector": selector,
-				"status": status, "verificationToken": token, "dmarcPolicy": dmarcPolicy,
-				"catchAll": catchAll, "lastError": lastError, "mailHostname": s.cfg.MailHostname,
-				"dkimKeyReady": dkimRecord != "", "dkimKeyError": dkimKeyError,
-				"mailReady":      mailReady,
-				"mtaStsMode":     normalizeMTASTSMode(mtaMode),
-				"mtaStsMaxAge":   normalizeMTASTSMaxAge(mtaMaxAge),
-				"mtaStsVerified": mtaVerified, "mtaStsLastError": mtaLastError,
-				"mtaStsPolicyUrl": policy.URL(),
-				"checks": map[string]any{
-					"verification": status == "verified" || status == "manual",
-					"mx":           mx, "spf": spf, "dkim": dkim, "dmarc": dmarc,
-					"mtaSts": normalizeMTASTSMode(mtaMode) == "none" || mtaVerified,
-				},
-				"records": domainRecordsWithMTA(domain, selector, token, s.cfg.MailHostname,
-					dkimRecord, dmarcPolicy, mtaMode, mtaMaxAge),
-			}
-			if verifiedAt != nil {
-				entry["verifiedAt"] = formatAdminTime(*verifiedAt)
-			}
-			if lastChecked != nil {
-				entry["lastCheckedAt"] = formatAdminTime(*lastChecked)
-			}
-			if created != nil {
-				entry["createdAt"] = formatAdminTime(*created)
-			}
-			domains = append(domains, entry)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"domains": domains, "count": len(domains)})
-}
-
 func domainRecords(domain, selector, token, mailHost, dkimRecord, dmarcPolicy string) []map[string]string {
 	return domainRecordsWithMTA(domain, selector, token, mailHost, dkimRecord, dmarcPolicy, "none", 0)
 }
@@ -133,9 +74,13 @@ func domainRecordsWithMTA(domain, selector, token, mailHost, dkimRecord, dmarcPo
 func (s *Server) adminCreateDomain(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
 	var body struct {
-		Domain       string `json:"domain"`
-		Primary      bool   `json:"primary"`
-		DKIMSelector string `json:"dkimSelector"`
+		Domain           string `json:"domain"`
+		Primary          bool   `json:"primary"`
+		DKIMSelector     string `json:"dkimSelector"`
+		DomainType       string `json:"domainType"`
+		AcceptSubdomains bool   `json:"acceptSubdomains"`
+		AllowOutbound    *bool  `json:"allowOutbound"`
+		RelayConnectorID string `json:"relayConnectorId"`
 	}
 	if err := decodeJSON(w, r, &body, 32*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
@@ -143,6 +88,8 @@ func (s *Server) adminCreateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Domain = strings.ToLower(strings.TrimSpace(body.Domain))
 	body.DKIMSelector = strings.ToLower(strings.TrimSpace(body.DKIMSelector))
+	body.DomainType = strings.ToLower(strings.TrimSpace(body.DomainType))
+	body.RelayConnectorID = strings.TrimSpace(body.RelayConnectorID)
 	if !validMailDomain(body.Domain) {
 		writeError(w, http.StatusBadRequest, "DOMAIN", "Enter a valid mail domain")
 		return
@@ -153,6 +100,25 @@ func (s *Server) adminCreateDomain(w http.ResponseWriter, r *http.Request) {
 	if !validDKIMSelector(body.DKIMSelector) {
 		writeError(w, http.StatusBadRequest, "DKIM", "Invalid DKIM selector")
 		return
+	}
+	if body.DomainType == "" {
+		body.DomainType = "authoritative"
+	}
+	if body.DomainType != "authoritative" && body.DomainType != "internal_relay" {
+		writeError(w, http.StatusBadRequest, "DOMAIN_TYPE", "Domain type must be authoritative or internal_relay")
+		return
+	}
+	if body.DomainType == "internal_relay" {
+		if _, err := s.adminRelayConnectorName(r.Context(), sess.ActiveTenantID, body.RelayConnectorID); err != nil {
+			writeError(w, http.StatusBadRequest, "RELAY_CONNECTOR", err.Error())
+			return
+		}
+	} else {
+		body.RelayConnectorID = ""
+	}
+	allowOutbound := true
+	if body.AllowOutbound != nil {
+		allowOutbound = *body.AllowOutbound
 	}
 	var existingPrimary bool
 	_ = s.store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND is_primary)`, sess.ActiveTenantID).Scan(&existingPrimary)
@@ -168,10 +134,16 @@ func (s *Server) adminCreateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	token := randomToken(18)
 	var id string
+	var relayID any
+	if body.DomainType == "internal_relay" && body.RelayConnectorID != "" {
+		relayID = body.RelayConnectorID
+	}
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO mail_domains (tenant_id, domain, is_primary, dkim_selector, status, verification_token)
-		VALUES ($1, $2, $3, $4, 'pending', $5) RETURNING id::text
-	`, sess.ActiveTenantID, body.Domain, isPrimary, body.DKIMSelector, token).Scan(&id)
+		INSERT INTO mail_domains (tenant_id, domain, is_primary, dkim_selector, status, verification_token,
+			domain_type, accept_subdomains, allow_outbound, relay_connector_id)
+		VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9) RETURNING id::text
+	`, sess.ActiveTenantID, body.Domain, isPrimary, body.DKIMSelector, token,
+		body.DomainType, body.AcceptSubdomains, allowOutbound, relayID).Scan(&id)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "DOMAIN_EXISTS", "That domain is already attached to an organization")
@@ -189,20 +161,24 @@ func (s *Server) adminCreateDomain(w http.ResponseWriter, r *http.Request) {
 		"id": id, "domain": body.Domain, "status": "pending", "isPrimary": isPrimary,
 		"dkimSelector": body.DKIMSelector, "dkimKeyReady": false, "dkimKeyError": "",
 		"mailReady": false, "mailHostname": s.cfg.MailHostname,
+		"domainType": body.DomainType, "acceptSubdomains": body.AcceptSubdomains,
+		"allowOutbound": allowOutbound, "relayConnectorId": body.RelayConnectorID,
 		"records": domainRecords(body.Domain, body.DKIMSelector, token, s.cfg.MailHostname, "", "none"),
 	}})
 }
 
 func (s *Server) adminUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireAdminSession(r)
-	var id, domain, selector, status, dmarcPolicy, catchAll, mtaMode string
+	var id, domain, selector, status, dmarcPolicy, catchAll, mtaMode, domainType, relayConnectorID string
 	var mtaMaxAge int
-	var isPrimary bool
+	var isPrimary, acceptSubdomains, allowOutbound bool
 	err := s.store.DB.QueryRow(r.Context(), `
 		SELECT id::text, domain::text, is_primary, COALESCE(dkim_selector, ''), status, dmarc_policy, catch_all,
-		       mta_sts_mode, mta_sts_max_age
+		       mta_sts_mode, mta_sts_max_age, domain_type, accept_subdomains, allow_outbound,
+		       COALESCE(relay_connector_id, '')
 		FROM mail_domains WHERE id = $1 AND tenant_id = $2
-	`, r.PathValue("id"), sess.ActiveTenantID).Scan(&id, &domain, &isPrimary, &selector, &status, &dmarcPolicy, &catchAll, &mtaMode, &mtaMaxAge)
+	`, r.PathValue("id"), sess.ActiveTenantID).Scan(&id, &domain, &isPrimary, &selector, &status, &dmarcPolicy, &catchAll, &mtaMode, &mtaMaxAge,
+		&domainType, &acceptSubdomains, &allowOutbound, &relayConnectorID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "DOMAIN_NOT_FOUND", "Domain not found")
 		return
@@ -210,16 +186,47 @@ func (s *Server) adminUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	oldSelector := selector
 	oldMTA := normalizeMTASTSMode(mtaMode) + ":" + strconv.Itoa(normalizeMTASTSMaxAge(mtaMaxAge))
 	var body struct {
-		Primary      *bool   `json:"primary"`
-		DKIMSelector *string `json:"dkimSelector"`
-		DMARCPolicy  *string `json:"dmarcPolicy"`
-		CatchAll     *string `json:"catchAll"`
-		MTASTSMode   *string `json:"mtaStsMode"`
-		MTASTSMaxAge *int    `json:"mtaStsMaxAge"`
+		Primary          *bool   `json:"primary"`
+		DKIMSelector     *string `json:"dkimSelector"`
+		DMARCPolicy      *string `json:"dmarcPolicy"`
+		CatchAll         *string `json:"catchAll"`
+		MTASTSMode       *string `json:"mtaStsMode"`
+		MTASTSMaxAge     *int    `json:"mtaStsMaxAge"`
+		DomainType       *string `json:"domainType"`
+		AcceptSubdomains *bool   `json:"acceptSubdomains"`
+		AllowOutbound    *bool   `json:"allowOutbound"`
+		RelayConnectorID *string `json:"relayConnectorId"`
 	}
 	if err := decodeJSON(w, r, &body, 32*1024); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_JSON", err.Error())
 		return
+	}
+	if body.DomainType != nil {
+		requested := strings.ToLower(strings.TrimSpace(*body.DomainType))
+		if requested != "authoritative" && requested != "internal_relay" {
+			writeError(w, http.StatusBadRequest, "DOMAIN_TYPE", "Domain type must be authoritative or internal_relay")
+			return
+		}
+		domainType = requested
+	}
+	if body.AcceptSubdomains != nil {
+		acceptSubdomains = *body.AcceptSubdomains
+	}
+	if body.AllowOutbound != nil {
+		allowOutbound = *body.AllowOutbound
+	}
+	if body.RelayConnectorID != nil {
+		relayConnectorID = strings.TrimSpace(*body.RelayConnectorID)
+	}
+	relayName := ""
+	if domainType == "internal_relay" {
+		relayName, err = s.adminRelayConnectorName(r.Context(), sess.ActiveTenantID, relayConnectorID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "RELAY_CONNECTOR", err.Error())
+			return
+		}
+	} else {
+		relayConnectorID = ""
 	}
 	if body.DKIMSelector != nil && strings.TrimSpace(*body.DKIMSelector) != "" {
 		selector = strings.ToLower(strings.TrimSpace(*body.DKIMSelector))
@@ -273,7 +280,8 @@ func (s *Server) adminUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	selectorChanged := selector != oldSelector
 	mtaChanged := (normalizeMTASTSMode(mtaMode) + ":" + strconv.Itoa(normalizeMTASTSMaxAge(mtaMaxAge))) != oldMTA
 	update := `UPDATE mail_domains SET is_primary = $2, dkim_selector = $3, dmarc_policy = $4, catch_all = $5,
-		mta_sts_mode = $6, mta_sts_max_age = $7`
+		mta_sts_mode = $6, mta_sts_max_age = $7, domain_type = $9, accept_subdomains = $10,
+		allow_outbound = $11, relay_connector_id = NULLIF($12, '')`
 	if selectorChanged {
 		// The signing key is selector-specific. Clear the old public material;
 		// dkimprovision generates the new key on its next pass.
@@ -285,11 +293,16 @@ func (s *Server) adminUpdateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	update += ` WHERE id = $1 AND tenant_id = $8`
 	if _, err := s.store.DB.Exec(r.Context(), update, id, isPrimary, selector, dmarcPolicy, catchAll,
-		normalizeMTASTSMode(mtaMode), normalizeMTASTSMaxAge(mtaMaxAge), sess.ActiveTenantID); err != nil {
+		normalizeMTASTSMode(mtaMode), normalizeMTASTSMaxAge(mtaMaxAge), sess.ActiveTenantID,
+		domainType, acceptSubdomains, allowOutbound, relayConnectorID); err != nil {
 		writeError(w, http.StatusInternalServerError, "DOMAIN", "Could not update domain")
 		return
 	}
-	s.recordAdminAudit(r.Context(), sess, sess.User, "admin.domain_updated", domain, "Updated domain routing policy", map[string]any{"domainId": id, "selectorChanged": selectorChanged, "mtaStsChanged": mtaChanged})
+	s.recordAdminAudit(r.Context(), sess, sess.User, "admin.domain_updated", domain, "Updated domain routing policy", map[string]any{
+		"domainId": id, "selectorChanged": selectorChanged, "mtaStsChanged": mtaChanged,
+		"domainType": domainType, "acceptSubdomains": acceptSubdomains, "allowOutbound": allowOutbound,
+		"relayConnectorId": relayConnectorID, "relayConnectorName": relayName,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "selectorChanged": selectorChanged,
 		"dkimProvisioning": selectorChanged, "mtaStsChanged": mtaChanged})
 }

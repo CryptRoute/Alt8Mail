@@ -22,6 +22,7 @@ type permissionDescriptor struct {
 var adminPermissionCatalog = []permissionDescriptor{
 	{"tenant.read", "View organization", "Organization", "Read organization profile, plan and region.", "low"},
 	{"tenant.manage", "Manage organization", "Organization", "Change organization profile, branding and lifecycle settings.", "high"},
+	{"tenant.access.manage", "Manage cross-organization access", "Organization", "Grant or revoke another administrator's access to this organization.", "critical"},
 	{"users.read", "View users", "Users", "List users, profiles, aliases and last activity.", "low"},
 	{"users.create", "Create users", "Users", "Create accounts and temporary passwords.", "high"},
 	{"users.update", "Update users", "Users", "Edit profile, role, status, quota and org unit.", "high"},
@@ -57,7 +58,9 @@ var adminPermissionCatalog = []permissionDescriptor{
 	{"webhooks.manage", "Manage webhooks", "Developer", "Create, test and delete signed webhook endpoints.", "high"},
 	{"crm.read", "View CRM cache", "Integrations", "Read synchronized CRM contacts and sync state.", "low"},
 	{"crm.manage", "Sync CRM", "Integrations", "Run CRM synchronization from a connected provider.", "high"},
-	{"analytics.read", "View usage analytics", "Operations", "Read tenant storage, send volume and feature adoption analytics.", "low"},
+	{"analytics.read", "View Alt8Mail Lens", "Operations", "Read security, deliverability, cost and compliance analytics.", "low"},
+	{"analytics.export", "Export Lens data and evidence", "Operations", "Download analytics exports and generate signed evidence packs.", "high"},
+	{"analytics.manage", "Manage Lens reports and API keys", "Operations", "Manage scheduled digests, benchmarks and scoped analytics API keys.", "high"},
 	{"telemetry.manage", "Manage support telemetry", "Operations", "Configure and send optional support telemetry.", "high"},
 	{"phishing.read", "View security awareness", "Security", "Read phishing simulation campaigns and reports.", "low"},
 	{"phishing.manage", "Manage security awareness", "Security", "Create and launch authorized phishing simulations.", "critical"},
@@ -70,7 +73,7 @@ var adminPermissionCatalog = []permissionDescriptor{
 }
 
 var tenantAdminPermissionKeys = []string{
-	"tenant.read", "tenant.manage",
+	"tenant.read", "tenant.manage", "tenant.access.manage",
 	"users.read", "users.create", "users.update", "users.delete", "users.reset_password", "users.security", "users.aliases",
 	"groups.read", "groups.manage", "resources.read", "resources.manage",
 	"mailflow.read", "mailflow.trace", "mailflow.manage", "orgunits.read", "orgunits.manage",
@@ -80,7 +83,7 @@ var tenantAdminPermissionKeys = []string{
 	"legal.read", "legal.manage", "legal.review",
 	"encryption.read", "encryption.manage",
 	"siem.read", "siem.manage",
-	"analytics.read", "crm.read", "crm.manage", "telemetry.manage",
+	"analytics.read", "analytics.export", "analytics.manage", "crm.read", "crm.manage", "telemetry.manage",
 	"phishing.read", "phishing.manage",
 	"api.read", "api.manage", "webhooks.manage",
 }
@@ -110,24 +113,37 @@ func sortedPermissionNames(permissions map[string]bool) []string {
 	return result
 }
 
-func (s *Server) adminPermissions(ctx context.Context, userID, tenantID string, isSystem bool, role string) (map[string]bool, error) {
+// adminPermissions resolves the permissions a user holds in one tenant. The
+// home-tenant owner/admin shortcut is deliberately scoped with isHome: a
+// cross-tenant grant must never inherit the user's home-tenant role. Grants
+// are additive with any delegated role assignment, and still pass through the
+// permission catalog so a malformed grant cannot introduce a system permission.
+func (s *Server) adminPermissions(ctx context.Context, userID, tenantID string, isSystem bool, role string, isHome bool) (map[string]bool, error) {
 	permissions := map[string]bool{}
 	if isSystem {
 		permissions["*"] = true
 		return permissions, nil
 	}
-	if role == "owner" || role == "admin" {
+	if isHome && (role == "owner" || role == "admin") {
 		for _, key := range tenantAdminPermissionKeys {
 			permissions[key] = true
 		}
 		return permissions, nil
 	}
 	rows, err := s.store.DB.Query(ctx, `
-		SELECT r.permissions
-		FROM admin_role_assignments a
-		JOIN admin_roles r ON r.id = a.role_id
-		WHERE a.user_id = $1 AND a.tenant_id = $2
-		  AND (a.expires_at IS NULL OR a.expires_at > now())
+		SELECT granted FROM (
+			SELECT r.permissions AS granted
+			FROM admin_role_assignments a
+			JOIN admin_roles r ON r.id = a.role_id AND r.tenant_id = a.tenant_id
+			WHERE a.user_id = $1 AND a.tenant_id = $2
+			  AND (a.expires_at IS NULL OR a.expires_at > now())
+			UNION ALL
+			SELECT COALESCE(r.permissions, '{}'::text[]) || g.permissions
+			FROM admin_tenant_grants g
+			LEFT JOIN admin_roles r ON r.id = g.role_id AND r.tenant_id = g.tenant_id
+			WHERE g.user_id = $1 AND g.tenant_id = $2
+			  AND (g.expires_at IS NULL OR g.expires_at > now())
+		) grants
 	`, userID, tenantID)
 	if err != nil {
 		return nil, err
@@ -140,7 +156,7 @@ func (s *Server) adminPermissions(ctx context.Context, userID, tenantID string, 
 			continue
 		}
 		for _, key := range granted {
-			if catalog[key] {
+			if catalog[key] && !strings.HasPrefix(key, "system.") {
 				permissions[key] = true
 			}
 		}

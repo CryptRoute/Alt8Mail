@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase-help": "Utilizza almeno 8 caratteri. Avrai bisogno di questa passphrase quando importi il bundle scaricato nel tuo browser.",
   "ui.settings.server-key-export-confirm": "Esporta chiave privata",
   "ui.settings.server-key-export-downloaded": "Chiave privata esportata",
-  "ui.compose.client-e2ee-attachment-note": "{count} allegato/i saranno crittografati nel browser con il messaggio · limite {limit}."
+  "ui.compose.client-e2ee-attachment-note": "{count} allegato/i saranno crittografati nel browser con il messaggio · limite {limit}.",
+  "mail.recall.title": "Messaggio di richiamo",
+  "mail.recall.body": "Richiamare questo messaggio dai destinatari interni? I destinatari esterni non possono essere richiamati.",
+  "mail.recall.confirm": "Richiamare",
+  "mail.recall.requested": "Richiamo richiesto",
+  "mail.recall.partial": "Richiama parzialmente completato",
+  "mail.recall.external": "Il richiamo è disponibile solo per i messaggi inviati all'interno della tua organizzazione.",
+  "mail.recall.toast": "Casella di posta {count} richiamata",
+  "mail.recall.toastPlural": "Caselle di posta {count} richiamate"
 }

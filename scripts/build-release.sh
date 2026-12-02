@@ -77,7 +77,7 @@ if [[ ! -d "$ROOT/backend" || ! -d "$ROOT/public" ]]; then
 fi
 
 rm -rf "$STAGE" "$OUT_DIR/$NAME.tar.gz" "$OUT_DIR/$NAME.tar.gz.sha256"
-mkdir -p "$STAGE/bin" "$STAGE/public" "$STAGE/admin" "$STAGE/migrations" "$STAGE/deploy" "$STAGE/scripts" "$STAGE/installer"
+mkdir -p "$STAGE/bin" "$STAGE/public" "$STAGE/admin" "$STAGE/migrations" "$STAGE/deploy" "$STAGE/scripts" "$STAGE/installer" "$STAGE/data/geoip"
 
 echo "building Alt8Mail $VERSION for $GOOS_TARGET/$GOARCH_TARGET"
 (
@@ -98,6 +98,9 @@ echo "building Alt8Mail $VERSION for $GOOS_TARGET/$GOARCH_TARGET"
 
 chmod 0755 "$STAGE/bin/"*
 cp -a "$ROOT/public/." "$STAGE/public/"
+if [[ -d "$ROOT/assets/geoip" ]]; then
+  cp -a "$ROOT/assets/geoip/." "$STAGE/data/geoip/"
+fi
 cp -a "$ROOT/admin/." "$STAGE/admin/"
 cp -a "$ROOT/backend/migrations/." "$STAGE/migrations/"
 cp -a "$ROOT/deploy/." "$STAGE/deploy/"

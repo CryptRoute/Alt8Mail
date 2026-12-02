@@ -118,14 +118,16 @@ func (s *Server) licenseSnapshot(ctx context.Context) map[string]any {
 		if s.licenseConfigured {
 			state = "invalid"
 		}
-		used := s.licenseSeatUsageCount(ctx)
-		return map[string]any{
-			"edition": "oss", "state": state, "inGrace": false, "expired": false,
-			"seats": communitySeatLimit, "seatLimit": communitySeatLimit, "usedSeats": used,
-			"remainingSeats": 0, "seatSource": "community",
+		snapshot := map[string]any{
+			"edition": "oss", "editionLabel": "Community Edition", "state": state,
+			"inGrace": false, "expired": false,
+			"seats": communitySeatLimit, "seatLimit": communitySeatLimit, "usedSeats": 0,
+			"assignedSeats": 0, "remainingSeats": 0, "seatSource": "community",
+			"seatsEnabled": false, "seatMode": "assigned",
 			"communitySeatLimit": communitySeatLimit, "unlimitedUsers": true, "overLimit": false,
 			"plan": "community", "trial": false, "deploymentId": "", "limits": nil,
-			"features": []string{}, "daysRemaining": 0, "expiresAt": "",
+			"multiTenant": false,
+			"features":    []string{}, "daysRemaining": 0, "expiresAt": "",
 			"availableFeatures": append([]string{}, paidFeatureKeys...),
 			"missingFeatures":   append([]string{}, paidFeatureKeys...),
 			"featureCatalog":    licensing.Catalog(),
@@ -133,6 +135,8 @@ func (s *Server) licenseSnapshot(ctx context.Context) map[string]any {
 			"portalUrl":         s.cfg.LicensePortalURL,
 			"paidUI":            s.paidUIDescriptors(),
 		}
+		s.applySeatSnapshot(ctx, snapshot)
+		return snapshot
 	}
 	status := s.license.Status(s.licenseTime())
 	features := append([]string(nil), status.Features...)
@@ -142,15 +146,17 @@ func (s *Server) licenseSnapshot(ctx context.Context) map[string]any {
 	}
 	used := s.licenseSeatUsageCount(ctx)
 	limit := s.licenseSeatLimit()
-	return map[string]any{
-		"edition": s.license.Edition, "state": status.State,
+	snapshot := map[string]any{
+		"edition": s.license.Edition, "editionLabel": editionLabel(s.license.Edition), "state": status.State,
 		"inGrace": status.InGrace, "expired": status.Expired,
 		"seats": limit, "seatLimit": limit, "licensedSeats": status.SeatLimit,
-		"usedSeats": used, "remainingSeats": maxInt(limit-used, 0),
+		"usedSeats": used, "assignedSeats": used, "remainingSeats": maxInt(limit-used, 0),
 		"seatSource": s.seatSource(), "communitySeatLimit": communitySeatLimit,
+		"seatsEnabled": s.licenseSeatsEnabled(), "seatMode": "assigned",
 		"unlimitedUsers": limit <= 0, "overLimit": limit > 0 && used > limit,
 		"plan": status.Plan, "trial": status.Trial,
 		"deploymentId": status.DeploymentID, "limits": status.Limits,
+		"multiTenant":       s.licenseAllowsMultiTenant(),
 		"features":          features,
 		"availableFeatures": append([]string{}, paidFeatureKeys...),
 		"missingFeatures":   s.missingPaidFeatures(),
@@ -161,13 +167,66 @@ func (s *Server) licenseSnapshot(ctx context.Context) map[string]any {
 		"daysRemaining":     status.DaysRemaining,
 		"expiresAt":         status.ExpiresAt.UTC().Format(time.RFC3339),
 	}
+	s.applySeatSnapshot(ctx, snapshot)
+	return snapshot
 }
 
+func editionLabel(edition string) string {
+	switch strings.ToLower(strings.TrimSpace(edition)) {
+	case "business":
+		return "Business Edition"
+	case "enterprise":
+		return "Enterprise Edition"
+	case "community", "oss", "":
+		return "Community Edition"
+	default:
+		value := strings.TrimSpace(edition)
+		if value == "" {
+			return "Community Edition"
+		}
+		return strings.ToUpper(value[:1]) + value[1:] + " Edition"
+	}
+}
+
+// licenseSeatsEnabled reports whether the active license is in a state where
+// explicit seat assignment unlocks paid features. Seats are an entitlement
+// concept: an unlicensed or expired deployment has no seats to assign.
+func (s *Server) licenseSeatsEnabled() bool {
+	if s.license == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(s.license.Edition)) {
+	case "", "community", "oss":
+		return false
+	}
+	status := s.license.Status(s.licenseTime())
+	return status.State == "valid" || status.State == "grace"
+}
+
+// licenseAllowsMultiTenant reports whether the active license permits more
+// than one organization. Community and unlicensed deployments are single
+// tenant by design; Business and Enterprise editions may create, switch and
+// grant access across organizations while the license is valid or in grace.
+func (s *Server) licenseAllowsMultiTenant() bool {
+	if !s.licenseSeatsEnabled() {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(s.license.Edition)) {
+	case "business", "enterprise":
+		return true
+	default:
+		return false
+	}
+}
+
+// licenseSeatUsageCount counts explicitly assigned seats in the licensed
+// scope. Unlike a signed-in-user count this is stable and administrative:
+// assigning a seat is the action that consumes it.
 func (s *Server) licenseSeatUsageCount(ctx context.Context) int {
-	if s.store == nil || s.store.DB == nil {
+	if !s.licenseSeatsEnabled() || s.store == nil || s.store.DB == nil {
 		return 0
 	}
-	used, err := s.activeSeatCount(ctx, "")
+	used, err := s.assignedSeatCount(ctx, s.store.DB)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("license seat count failed", "err", err)
@@ -175,6 +234,176 @@ func (s *Server) licenseSeatUsageCount(ctx context.Context) int {
 		return 0
 	}
 	return used
+}
+
+// assignedSeatCount counts seat rows for users that still exist and are not
+// soft-deleted. A tenant-scoped license counts only its tenant; a global
+// license counts every organization.
+func (s *Server) assignedSeatCount(ctx context.Context, q rowQuerier) (int, error) {
+	if s.store == nil || s.store.DB == nil {
+		return 0, errors.New("license seat count requires a database")
+	}
+	query := `SELECT count(*) FROM tenant_license_seats s
+		JOIN users u ON u.id = s.user_id
+		WHERE u.deleted_at IS NULL`
+	args := []any{}
+	if scope := s.licenseSeatTenant(); scope != "" {
+		query += ` AND s.tenant_id = $1`
+		args = append(args, scope)
+	}
+	var count int
+	if err := q.QueryRow(ctx, query, args...).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// seatExemptEmail reports whether a mailbox always receives licensed benefits
+// without consuming an assignable seat. These are the operational mailboxes a
+// licensed deployment needs to administer itself.
+func seatExemptEmail(email string) bool {
+	address := strings.ToLower(strings.TrimSpace(email))
+	at := strings.LastIndex(address, "@")
+	if at <= 0 {
+		return false
+	}
+	switch address[:at] {
+	case "owner", "postmaster", "administrator", "admin":
+		return true
+	}
+	return false
+}
+
+// seatAssignment returns the assignment row for one user, if any.
+func (s *Server) seatAssignment(ctx context.Context, tenantID, userID string) (assigned bool, assignedBy string, assignedAt time.Time, err error) {
+	if s.store == nil || s.store.DB == nil {
+		return false, "", time.Time{}, errors.New("license seat lookup requires a database")
+	}
+	var by *string
+	var at time.Time
+	err = s.store.DB.QueryRow(ctx, `
+		SELECT COALESCE(assigned_by::text, ''), assigned_at
+		FROM tenant_license_seats WHERE tenant_id = $1 AND user_id = $2
+	`, tenantID, userID).Scan(&by, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", time.Time{}, nil
+	}
+	if err != nil {
+		return false, "", time.Time{}, err
+	}
+	if by != nil {
+		assignedBy = *by
+	}
+	return true, assignedBy, at, nil
+}
+
+// licenseSeatInfo describes the seat state for a user. It is safe to expose to
+// the admin console and webmail: it contains no license token material.
+func (s *Server) licenseSeatInfo(ctx context.Context, tenantID, userID, email string) (map[string]any, error) {
+	enabled := s.licenseSeatsEnabled()
+	exempt := seatExemptEmail(email)
+	info := map[string]any{
+		"enabled": enabled, "exempt": exempt, "assigned": false, "active": false,
+		"reason": "community", "seatLimit": s.licenseSeatLimit(),
+		"usedSeats": s.licenseSeatUsageCount(ctx),
+	}
+	if !enabled {
+		return info, nil
+	}
+	info["reason"] = "unassigned"
+	info["remainingSeats"] = maxInt(s.licenseSeatLimit()-info["usedSeats"].(int), 0)
+	if exempt {
+		info["active"] = true
+		info["reason"] = "reserved_alias"
+		return info, nil
+	}
+	assigned, assignedBy, assignedAt, err := s.seatAssignment(ctx, tenantID, userID)
+	if err != nil {
+		return info, err
+	}
+	info["assigned"] = assigned
+	info["active"] = assigned
+	if assigned {
+		info["reason"] = "assigned"
+		info["assignedBy"] = assignedBy
+		info["assignedAt"] = assignedAt.UTC().Format(time.RFC3339)
+	}
+	return info, nil
+}
+
+// applySeatSnapshot adds the current caller's seat state to a license
+// snapshot. It is best-effort because the snapshot must remain available even
+// if the seat table is temporarily unreadable.
+func (s *Server) applySeatSnapshot(ctx context.Context, snapshot map[string]any) {
+	tenantID, userID, email, ok := seatActorFromContext(ctx)
+	if !ok {
+		return
+	}
+	info, err := s.licenseSeatInfo(ctx, tenantID, userID, email)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("license seat state failed", "err", err)
+		}
+		return
+	}
+	snapshot["seatAssigned"] = info["assigned"]
+	snapshot["seatExempt"] = info["exempt"]
+	snapshot["seatActive"] = info["active"]
+	snapshot["seatReason"] = info["reason"]
+}
+
+// seatActorFromContext extracts the authenticated principal from the request
+// context. Admin and webmail sessions carry enough identity to resolve a seat.
+func seatActorFromContext(ctx context.Context) (tenantID, userID, email string, ok bool) {
+	if sess, valid := ctx.Value(adminSessionContextKey{}).(*adminSessionRecord); valid && sess != nil {
+		return sess.TenantID, sess.UserID, sess.User.Email, true
+	}
+	if sess, valid := ctx.Value(sessionContextKey{}).(*sessionRecord); valid && sess != nil {
+		return sess.TenantID, sess.UserID, sess.User.Email, true
+	}
+	return "", "", "", false
+}
+
+// requireMultiTenant writes the community-edition refusal used by tenant
+// creation, switching, listing and cross-organization grants.
+func (s *Server) requireMultiTenant(w http.ResponseWriter, action string) bool {
+	if s.licenseAllowsMultiTenant() {
+		return true
+	}
+	if strings.TrimSpace(action) == "" {
+		action = "Multiple organizations"
+	}
+	writeError(w, http.StatusForbidden, "MULTI_TENANT_REQUIRED", "This capability requires a valid Business or Enterprise Edition license: "+action+".")
+	return false
+}
+
+// seatAllowsRequest answers whether the authenticated caller may use a paid
+// feature. A caller without a seat falls back to the Community feature set.
+// Reserved operational aliases pass without an assignment.
+func (s *Server) seatAllowsRequest(r *http.Request) (bool, string, error) {
+	tenantID, userID, email, ok := seatActorFromContext(r.Context())
+	if !ok {
+		// Routes using the feature gate are auth-wrapped in production. An
+		// actorless invocation has no seat to check, so entitlement alone wins.
+		return true, "", nil
+	}
+	if !s.licenseSeatsEnabled() {
+		return false, "community", nil
+	}
+	if !s.seatAppliesToTenant(tenantID) {
+		return false, "tenant_out_of_scope", nil
+	}
+	if seatExemptEmail(email) {
+		return true, "reserved_alias", nil
+	}
+	assigned, _, _, err := s.seatAssignment(r.Context(), tenantID, userID)
+	if err != nil {
+		return false, "", err
+	}
+	if !assigned {
+		return false, "unassigned", nil
+	}
+	return true, "assigned", nil
 }
 
 // syncSeatPolicy is retained as a compatibility hook. Licensing is now

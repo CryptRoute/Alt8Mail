@@ -155,8 +155,8 @@ with `unsupported` rather than guessing at claims.
   paid capabilities.
 - API keys and webhooks remain OSS for adoption. Their routes are not paid
   gates; only the audit/SIEM export of the events they produce is paid.
-- Backup and mailbox restore are paid (`backup_restore`) because they are a
-  root-level recovery capability.
+- Backup and mailbox restore are part of the Community Edition. The
+  `backup_restore` catalog key is retired and is not issued on new licenses.
 
 ## Optional usage heartbeat
 
@@ -415,34 +415,41 @@ Existing customers can also download a licence from the portal console or use
 portal returns the signed token through the same one-time callback, so an
 operator never has to copy a token onto the server.
 
-## Paid feature keys (Phase 3–6)
+## Paid feature keys
 
 The license `features` array is the server-side entitlement vocabulary. A
 license may list individual keys or the wildcard `all` / `*`. The canonical
-Phase 3–6 keys are:
+catalog is:
 
 ```
-recipient_scheduling, mail_followups, template_gallery, deliverability,
-campaign_tracking, ai_triage, ai_obligations, ai_search, ai_meeting_prep,
-office_ai, ai_policy_assist, mcp_governance, ai_budget, dlp_advanced,
-ediscovery, byok, file_governance, audit_export, crm_sync, migration,
-analytics, security_awareness, support_ops
+sso, saml, scim, white_label,
+transport_rules, connectors, remote_domains, mail_flow,
+shared_inbox, shared_drafts, team_templates, automation,
+recipient_scheduling, mail_followups, mail_merge, booking_pages,
+template_gallery, deliverability, campaign_tracking,
+ai_triage, ai_obligations, ai_search, ai_meeting_prep, office_ai,
+ai_policy_assist, mcp_governance, ai_budget, ai_governance,
+dlp_advanced, ediscovery, byok, file_governance, audit_export,
+crm_sync, migration, analytics, analytics_compliance,
+analytics_benchmarks, analytics_warehouse, security_awareness, support_ops
 ```
 
-Legacy keys still work for the features they already gate (`sso`, `saml`,
-`scim`, `shared_inbox`, `shared_drafts`, `team_templates`, `automation`,
-`mail_merge`, `booking_pages`, `white_label`). Existing licenses do **not**
-silently gain new Phase 3–6 capabilities. Reissue customer licenses with the
-new keys (or `all` for an enterprise/suite license). System Control and the
-webmail license snapshot expose `availableFeatures` and `missingFeatures` so
-operators can identify licenses that need reissue. The webmail/API return
-`LICENSE_FEATURE` for a gated capability when the key is absent or expired.
+The identity, team and scheduling keys that predate the phase numbering are
+part of this catalog, not aliases. The retired `backup_restore` key is no
+longer issued because Backup & Restore is part of the Community Edition;
+existing licenses that still carry it simply have no gated capability attached
+to it. Existing licenses do **not** silently gain new capabilities. Reissue
+customer licenses with the missing keys (or `all` for an enterprise/suite
+license). System Control and the webmail license snapshot expose
+`availableFeatures` and `missingFeatures` so operators can identify licenses
+that need reissue. The webmail/API return `LICENSE_FEATURE` for a gated
+capability when the key is absent or expired.
 
 ### Upgrade/reissue runbook
 
 1. Read the current license snapshot in System Control → License.
 2. Copy the existing tenant/seat/expiry claims.
-3. Add the missing Phase 3–6 keys, or `all` where the contract covers the full
+3. Add the missing catalog keys, or `all` where the contract covers the full
    suite; keep seat and expiry unchanged.
 4. Re-sign with the offline Ed25519 key and upload the new token.
 5. Verify the webmail license snapshot shows no unexpected `missingFeatures`.

@@ -30,8 +30,16 @@ const (
 	FeatureCRMSync             = licensing.FeatureCRMSync
 	FeatureMigration           = licensing.FeatureMigration
 	FeatureAnalytics           = licensing.FeatureAnalytics
+	FeatureAnalyticsCompliance = licensing.FeatureAnalyticsCompliance
+	FeatureAnalyticsBenchmarks = licensing.FeatureAnalyticsBenchmarks
+	FeatureAnalyticsWarehouse  = licensing.FeatureAnalyticsWarehouse
 	FeatureSecurityAwareness   = licensing.FeatureSecurityAwareness
 	FeatureSupportOps          = licensing.FeatureSupportOps
+	FeatureTransportRules      = licensing.FeatureTransportRules
+	FeatureConnectors          = licensing.FeatureConnectors
+	FeatureRemoteDomains       = licensing.FeatureRemoteDomains
+	FeatureMailFlow            = licensing.FeatureMailFlow
+	FeatureAIGovernance        = licensing.FeatureAIGovernance
 )
 
 var paidFeatureKeys = licensing.PaidFeatureKeys
@@ -57,10 +65,33 @@ func (s *Server) writeFeatureRequired(w http.ResponseWriter, feature, message st
 	}})
 }
 
+func (s *Server) writeSeatRequired(w http.ResponseWriter, feature string) {
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{
+		"code":    "LICENSE_SEAT_REQUIRED",
+		"message": "This capability requires a license seat. Ask an administrator to assign one to your account, or use an owner, postmaster, administrator or admin mailbox.",
+		"details": map[string]any{
+			"feature": feature, "seatMode": "assigned",
+			"reason": "unassigned",
+		},
+	}})
+}
+
 func featureGate(s *Server, feature string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.entitled(feature) {
 			s.writeFeatureRequired(w, feature, "This capability ("+feature+") is not included in the active Alt8Mail license. Contact your administrator or upgrade the license.")
+			return
+		}
+		allowed, _, err := s.seatAllowsRequest(r)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("license seat check failed", "feature", feature, "err", err)
+			}
+			writeError(w, http.StatusServiceUnavailable, "LICENSE_SEAT_CHECK", "Could not verify the license seat assignment")
+			return
+		}
+		if !allowed {
+			s.writeSeatRequired(w, feature)
 			return
 		}
 		next(w, r)
@@ -73,6 +104,17 @@ func (s *Server) userFeature(feature string, next http.HandlerFunc) http.Handler
 
 func (s *Server) adminFeature(permission, feature string, next http.HandlerFunc) http.HandlerFunc {
 	return s.adminRequirePermission(permission, featureGate(s, feature, next))
+}
+
+// paidAdminRoute registers an admin route only when the private paid module is
+// linked and the active license contains the feature key. Community builds and
+// licenses without the key return 404 rather than an advertisement of a
+// capability the customer did not buy.
+func (s *Server) paidAdminRoute(mux *http.ServeMux, pattern, permission, feature string, handler http.HandlerFunc) {
+	if !s.enterpriseAvailable() || !s.entitled(feature) {
+		return
+	}
+	mux.HandleFunc(pattern, s.adminFeature(permission, feature, handler))
 }
 
 func (s *Server) requireFeature(feature string) http.HandlerFunc {

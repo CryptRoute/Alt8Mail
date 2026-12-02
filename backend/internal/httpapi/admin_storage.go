@@ -51,8 +51,10 @@ func (s *Server) adminStoragePolicies(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		mode, emailQuota, storageQuota, updatedAt = "combined", 0, 0, time.Now()
 	}
+	// Storage overrides apply to accepted mail domains only. Remote domains are
+	// outbound recipient policies and deliberately never appear here.
 	domainRows, _ := s.store.DB.Query(r.Context(), `
-		SELECT name::text FROM domains WHERE tenant_id=$1 ORDER BY name
+		SELECT domain::text FROM mail_domains WHERE tenant_id=$1 ORDER BY domain
 	`, tenantID)
 	availableDomains := []string{}
 	if domainRows != nil {
@@ -140,7 +142,7 @@ func (s *Server) adminPutStorageDomainPolicy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var exists bool
-	_ = s.store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM domains WHERE tenant_id=$1 AND lower(name::text)=lower($2))`, sess.ActiveTenantID, domain).Scan(&exists)
+	_ = s.store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id=$1 AND lower(domain::text)=lower($2))`, sess.ActiveTenantID, domain).Scan(&exists)
 	if !exists {
 		writeError(w, http.StatusNotFound, "STORAGE_POLICY_DOMAIN", "That domain does not belong to this organization")
 		return

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -129,12 +130,60 @@ func (s *Server) audit(ctx context.Context, user *adminUser, action, target, det
 		actorID = user.ID
 		actorEmail = user.Email
 	}
-	_, err := s.db.Exec(ctx, `
+	var auditID int64
+	err := s.db.QueryRow(ctx, `
 		INSERT INTO control.audit_log (actor_id, actor_email, action, target, detail, ip, user_agent, metadata)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
-	`, actorID, actorEmail, action, target, detail, nullableIP(ip), ua, raw)
-	if err != nil && s.logger != nil {
-		s.logger.Warn("control audit write failed", "action", action, "err", err)
+		RETURNING id
+	`, actorID, actorEmail, action, target, detail, nullableIP(ip), ua, raw).Scan(&auditID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("control audit write failed", "action", action, "err", err)
+		}
+		return
+	}
+	if s.analytics != nil {
+		correlationID := ""
+		if fields, ok := metadata.(map[string]any); ok {
+			correlationID = strings.TrimSpace(fmt.Sprint(fields["correlationId"]))
+		}
+		_ = s.analytics.Emit(ctx, controlAnalyticsEvent(auditID, actorEmail, action, target, correlationID, time.Now().UTC()))
+	}
+}
+
+func controlAnalyticsEvent(id int64, actorEmail, action, target, correlationID string, at time.Time) analytics.Event {
+	lower := strings.ToLower(action)
+	outcome := analytics.OutcomeSuccess
+	result := "success"
+	if strings.Contains(lower, "fail") || strings.Contains(lower, "error") || strings.Contains(lower, "denied") {
+		outcome = analytics.OutcomeFailure
+		result = "failure"
+	}
+	if strings.TrimSpace(target) == "" {
+		target = "unknown"
+	}
+	eventType := "host.config_change"
+	attrs := map[string]string{"area": action, "result": result}
+	severity := analytics.SeverityInfo
+	switch {
+	case strings.Contains(lower, "deploy"), strings.Contains(lower, "update"), strings.Contains(lower, "upgrade"):
+		eventType = "host.deploy"
+		attrs = map[string]string{"version": target, "result": result}
+		severity = analytics.SeverityHigh
+	case strings.Contains(lower, "cert"):
+		eventType = "host.cert_reload"
+		attrs = map[string]string{"host": target, "result": result}
+		severity = analytics.SeverityMedium
+	case strings.Contains(lower, "restart"), strings.Contains(lower, "reboot"), strings.Contains(lower, "service"):
+		eventType = "host.service_restart"
+		attrs = map[string]string{"service": target, "result": result}
+		severity = analytics.SeverityMedium
+	}
+	return analytics.Event{
+		OccurredAt: at, EventClass: analytics.ClassHost, EventType: eventType,
+		SourceSystem: "control.audit_log", SourceID: "control-audit:" + strconv.FormatInt(id, 10),
+		CorrelationID: correlationID, Severity: severity, Outcome: outcome,
+		ActorKind: analytics.ActorAdmin, ActorEmail: actorEmail, Attributes: attrs,
 	}
 }
 

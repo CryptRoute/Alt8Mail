@@ -316,6 +316,8 @@ ALT8MAIL_ADMIN_LISTEN=127.0.0.1:8081
 ALT8MAIL_ADMIN_DIR=/opt/a8m/admin
 ALT8MAIL_ADMIN_URL=https://admin.example.com
 ALT8MAIL_ADMIN_SESSION_HOURS=8
+# Optional override; the release ships data/geoip/GeoLite2-City.mmdb (source: assets/geoip).
+ALT8MAIL_GEOIP_DB_PATH=/opt/a8m/geoip/GeoLite2-City.mmdb
 ```
 
 `ALT8MAIL_COOKIE_SECURE` must be `true` when the app is served over HTTPS.

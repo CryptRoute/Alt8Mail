@@ -5416,5 +5416,13 @@
   "ui.settings.server-key-export-passphrase-help": "Použijte alespoň 8 znaků. Tuto passphrase budete potřebovat při importu staženého balíčku do vašeho prohlížeče.",
   "ui.settings.server-key-export-confirm": "Exportovat soukromý klíč",
   "ui.settings.server-key-export-downloaded": "Soukromý klíč exportován",
-  "ui.compose.client-e2ee-attachment-note": "Při této zprávě bude v prohlížeči zašifrováno {count} příloha/ek. Limit: {limit}."
+  "ui.compose.client-e2ee-attachment-note": "Při této zprávě bude v prohlížeči zašifrováno {count} příloha/ek. Limit: {limit}.",
+  "mail.recall.title": "Připomenout zprávu",
+  "mail.recall.body": "Chcete tuto zprávu vyvolat zpět u interních příjemců? U externích příjemců nelze zprávu vyvolat zpět.",
+  "mail.recall.confirm": "Připomenout",
+  "mail.recall.requested": "Žádá se o stažení",
+  "mail.recall.partial": "Dočasně připomenuto",
+  "mail.recall.external": "Volání zpět je k dispozici pouze pro zprávy odeslané ve vaší organizaci.",
+  "mail.recall.toast": "Schránka {count} byla stažena",
+  "mail.recall.toastPlural": "Schránky {count} byly staženy"
 }

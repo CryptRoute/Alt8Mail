@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 ekspordi paroolisõna",
   "ui.settings.server-key-export-passphrase-help": "Kasutage vähemalt 8 tähemärki. See paroolisõna on vajalik allalaaditud paketi importimisel teie brauserisse.",
   "ui.settings.server-key-export-confirm": "Ekspordi privaatvõti",
-  "ui.settings.server-key-export-downloaded": "Privaatvõti eksporditud"
+  "ui.settings.server-key-export-downloaded": "Privaatvõti eksporditud",
+  "mail.recall.title": "Teate tagasikutsumine",
+  "mail.recall.body": "Kas soovite see sõnum sisemistelt saajatelt tagasi kutsuda? Välistelt saajatelt ei saa sõnumit tagasi kutsuda.",
+  "mail.recall.confirm": "Mäletama",
+  "mail.recall.requested": "Tagasikutsumist taotletud",
+  "mail.recall.partial": "Mälestus osaliselt lõpetatud",
+  "mail.recall.external": "Tagasikutsumine on saadaval ainult teie organisatsiooni sees saadetud sõnumite jaoks.",
+  "mail.recall.toast": "{count} postkast kutsuti tagasi",
+  "mail.recall.toastPlural": "{count} postkastid tagasi kutsutud"
 }

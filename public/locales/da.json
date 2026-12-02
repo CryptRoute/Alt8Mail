@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12-eksport-passphrase",
   "ui.settings.server-key-export-passphrase-help": "Brug mindst 8 tegn. Du vil bruge denne passphrase, når du importerer den downloadede pakke til din browser.",
   "ui.settings.server-key-export-confirm": "Eksporter privat nøgle",
-  "ui.settings.server-key-export-downloaded": "Privat nøgle eksporteret"
+  "ui.settings.server-key-export-downloaded": "Privat nøgle eksporteret",
+  "mail.recall.title": "Tilbagekald besked",
+  "mail.recall.body": "Husk denne besked fra interne modtagere? Eksterne modtagere kan ikke tilbagekaldes.",
+  "mail.recall.confirm": "Husk",
+  "mail.recall.requested": "Tilbagetrækning anmodet",
+  "mail.recall.partial": "Husk delvist fuldført",
+  "mail.recall.external": "Tilbagekaldelse er kun tilgængelig for beskeder sendt inden for din organisation.",
+  "mail.recall.toast": "{count} postkasse tilbagetrukket",
+  "mail.recall.toastPlural": "{count} postkasser tilbagekaldt"
 }

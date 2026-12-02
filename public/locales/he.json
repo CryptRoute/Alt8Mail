@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-confirm": "ייצוא מפתח פרטי",
   "ui.settings.server-key-export-downloaded": "המפתח הפרטי יוצא",
   "ui.compose.client-e2ee-attachment-note": "{count} קובץ(ים) מצורף/ים יוצפנו בדפדפן זה עם ההודעה · מגבלה {limit}.",
-  "ui.settings.server-key-exported": "יוצא ב-{date}"
+  "ui.settings.server-key-exported": "יוצא ב-{date}",
+  "mail.recall.title": "החזרת הודעה",
+  "mail.recall.body": "לזכור את ההודעה הזו מהנמענים הפנימיים? לא ניתן לזכור הודעות שנשלחו לנמענים חיצוניים.",
+  "mail.recall.confirm": "זיכרון",
+  "mail.recall.requested": "החזרת מוצר התבקשה",
+  "mail.recall.partial": "נזכר חלקית",
+  "mail.recall.external": "ניתן למשוך הודעות רק עבור הודעות שנשלחו בתוך הארגון שלך.",
+  "mail.recall.toast": "תיבת הדואר {count} נסוגה",
+  "mail.recall.toastPlural": "תיבות הדואר {count} זוכו"
 }

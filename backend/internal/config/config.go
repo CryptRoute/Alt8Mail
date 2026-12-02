@@ -142,6 +142,7 @@ type Config struct {
 	AdminDir          string
 	AdminPublicURL    string
 	ControlPublicURL  string
+	GeoIPDBPath       string
 	EnterprisePrompts bool
 	AdminSessionTTL   time.Duration
 	AdminRateLimitMax int
@@ -286,6 +287,7 @@ func Load() (Config, error) {
 		AdminDir:                   env("ALT8MAIL_ADMIN_DIR", "./admin"),
 		AdminPublicURL:             strings.TrimRight(env("ALT8MAIL_ADMIN_URL", ""), "/"),
 		ControlPublicURL:           strings.TrimRight(env("ALT8MAIL_CONTROL_URL", ""), "/"),
+		GeoIPDBPath:                geoIPDBPath(),
 		EnterprisePrompts:          !(envBool("HIDE_ENTERPRISE_PROMPTS", false) || envBool("ALT8MAIL_HIDE_ENTERPRISE_PROMPTS", false)),
 		AdminSessionTTL:            8 * time.Hour,
 		AdminRateLimitMax:          10,
@@ -409,6 +411,25 @@ func Load() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// geoIPDBPath prefers the explicit operator path, then a database shipped with
+// the release. The server's working directory is the release root, so the
+// bundled copy is found without extra configuration.
+func geoIPDBPath() string {
+	if value := strings.TrimSpace(os.Getenv("ALT8MAIL_GEOIP_DB_PATH")); value != "" {
+		return value
+	}
+	for _, candidate := range []string{
+		"data/geoip/GeoLite2-City.mmdb",
+		"assets/geoip/GeoLite2-City.mmdb",
+		"/usr/share/GeoIP/GeoLite2-City.mmdb",
+	} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func env(key, fallback string) string {

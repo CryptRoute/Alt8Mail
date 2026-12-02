@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-passphrase-help": "Izmantojiet vismaz 8 rakstzīmes. Šī frāze būs nepieciešama, importējot lejupielādēto paketi savā pārlūkprogrammā.",
   "ui.settings.server-key-export-confirm": "Eksportēt privāto atslēgu",
   "ui.settings.server-key-export-downloaded": "Privātā atslēga eksportēta",
-  "ui.settings.client-key-aliases-many": "Pārlūka atslēga aptver {count} īpašniekam piederošas adreses."
+  "ui.settings.client-key-aliases-many": "Pārlūka atslēga aptver {count} īpašniekam piederošas adreses.",
+  "mail.recall.title": "Atcelt ziņu",
+  "mail.recall.body": "Atcelt šo ziņojumu no iekšējiem adresātiem? Ziņojumus ārējiem adresātiem atcelt nav iespējams.",
+  "mail.recall.confirm": "Atcerēties",
+  "mail.recall.requested": "Pieprasīta atsaukšana",
+  "mail.recall.partial": "Atcerēties daļēji pabeigtu",
+  "mail.recall.external": "Atgūšana ir pieejama tikai ziņojumiem, kas nosūtīti jūsu organizācijā.",
+  "mail.recall.toast": "{count} pasta kastīte atsaukta",
+  "mail.recall.toastPlural": "{count} pastkastītes atsauktas"
 }

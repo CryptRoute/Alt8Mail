@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-passphrase-help": "Naudokite bent 8 simbolius. Šios slaptafrazei reikės importuodami atsisiųstą paketą į naršyklę.",
   "ui.settings.server-key-export-confirm": "Eksportuoti asmeninį raktą",
   "ui.settings.server-key-export-downloaded": "Asmeninis raktas eksportuotas",
-  "ui.settings.client-key-aliases-many": "Naršyklės raktas apima {count} valdomus adresus."
+  "ui.settings.client-key-aliases-many": "Naršyklės raktas apima {count} valdomus adresus.",
+  "mail.recall.title": "Atšaukti pranešimą",
+  "mail.recall.body": "Ar norite atšaukti šį pranešimą vidiniams gavėjams? Išorinių gavėjų atšaukti negalima.",
+  "mail.recall.confirm": "Priminti",
+  "mail.recall.requested": "Prašoma prisiminti",
+  "mail.recall.partial": "Priminti iš dalies užbaigtą",
+  "mail.recall.external": "Priminimas galimas tik pranešimams, išsiųstiems jūsų organizacijos viduje.",
+  "mail.recall.toast": "{count} pašto dėžutė atšaukta",
+  "mail.recall.toastPlural": "{count} pašto dėžutės atšauktos"
 }

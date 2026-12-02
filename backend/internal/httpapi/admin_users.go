@@ -23,6 +23,7 @@ type adminUserListFilter struct {
 	Status    string
 	Role      string
 	OrgUnit   string
+	MFA       string
 	AdminOnly bool
 	Deleted   bool
 	Page      int
@@ -34,6 +35,7 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 	filter := adminUserListFilter{
 		Query: strings.TrimSpace(r.URL.Query().Get("q")), Status: strings.TrimSpace(r.URL.Query().Get("status")),
 		Role: strings.TrimSpace(r.URL.Query().Get("role")), OrgUnit: strings.TrimSpace(r.URL.Query().Get("orgUnit")),
+		MFA:       strings.TrimSpace(r.URL.Query().Get("mfa")),
 		AdminOnly: r.URL.Query().Get("admin") == "true", Deleted: r.URL.Query().Get("deleted") == "true",
 		Page: parseIntDefault(r.URL.Query().Get("page"), 1), Limit: parseIntDefault(r.URL.Query().Get("limit"), 25),
 	}
@@ -68,6 +70,15 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 		where = append(where, fmt.Sprintf("u.org_unit_id = $%d", position))
 		args = append(args, filter.OrgUnit)
 		position++
+	}
+	if filter.MFA == "missing" {
+		where = append(where, `NOT (COALESCE(u.security->'twoFactor'->>'totpSecret', '') <> '' OR EXISTS (
+			SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id
+		))`)
+	} else if filter.MFA == "enrolled" {
+		where = append(where, `(COALESCE(u.security->'twoFactor'->>'totpSecret', '') <> '' OR EXISTS (
+			SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id
+		))`)
 	}
 	if filter.AdminOnly {
 		where = append(where, `(u.role IN ('owner','admin') OR u.is_system_admin OR EXISTS (
@@ -253,6 +264,9 @@ func (s *Server) adminUserDetail(ctx context.Context, user adminUser) (map[strin
 	payload["adminRoles"] = roles
 	payload["security"] = map[string]any{"summary": security, "methods": methods, "passkeys": passkeys, "recoveryRemaining": remaining, "activeSessions": sessionCount, "passkeysCount": passkeyCount, "trustedDevices": trustedCount}
 	payload["forcePasswordChange"] = user.ForcePasswordChange
+	if seat, seatErr := s.licenseSeatInfo(ctx, user.TenantID, user.ID, user.Email); seatErr == nil {
+		payload["licenseSeat"] = seat
+	}
 	return map[string]any{"user": payload}, nil
 }
 
@@ -499,7 +513,7 @@ func provisionUserTx(ctx context.Context, tx pgx.Tx, tenantID, name, email, role
 			return "", fmt.Errorf("alias %q is invalid", alias)
 		}
 		var domainAllowed bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND domain = $2 AND status IN ('verified','manual'))`, tenantID, aliasDomain).Scan(&domainAllowed); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND status IN ('verified','manual') AND (lower(domain::text) = lower($2) OR (accept_subdomains AND lower($2) LIKE '%.' || lower(domain::text))))`, tenantID, aliasDomain).Scan(&domainAllowed); err != nil {
 			return "", err
 		}
 		if !domainAllowed {
@@ -1388,7 +1402,7 @@ func (s *Server) adminAddressInUse(ctx context.Context, email string) bool {
 func (s *Server) adminDomainVerified(ctx context.Context, tenantID, domain string) bool {
 	var exists bool
 	_ = s.store.DB.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND lower(domain::text) = lower($2) AND status IN ('verified','manual'))
+		SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND status IN ('verified','manual') AND (lower(domain::text) = lower($2) OR (accept_subdomains AND lower($2) LIKE '%.' || lower(domain::text))))
 	`, tenantID, domain).Scan(&exists)
 	return exists
 }
@@ -1400,7 +1414,7 @@ func ensureTenantDomain(ctx context.Context, tx pgx.Tx, tenantID, email string) 
 	}
 	var allowed bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND domain = $2 AND status IN ('verified','manual'))
+		SELECT EXISTS(SELECT 1 FROM mail_domains WHERE tenant_id = $1 AND status IN ('verified','manual') AND (lower(domain::text) = lower($2) OR (accept_subdomains AND lower($2) LIKE '%.' || lower(domain::text))))
 	`, tenantID, domain).Scan(&allowed); err != nil {
 		return err
 	}

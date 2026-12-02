@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CryptRoute/Alt8Mail/backend/internal/mailflow"
+	"github.com/CryptRoute/Alt8Mail/backend/internal/remotedomain"
 	"github.com/emersion/go-milter"
 )
 
@@ -138,6 +139,10 @@ func (s *Session) Body(m *milter.Modifier) (milter.Response, error) {
 		GroupMember: func(group, address string) bool {
 			return s.engine.cache.GroupMember(context.Background(), tenantID, group, address)
 		},
+	}
+	remotePolicy := s.engine.cache.RemotePolicy(tenantID, s.recipients)
+	if remotePolicyMatched(remotePolicy) && remotePolicySuppresses(headers, body, remotePolicy) {
+		return milter.RespDiscard, nil
 	}
 	rules := s.engine.cache.RulesForTenant(tenantID)
 	matches := mailflow.EvaluateRules(rules, message, time.Now().UTC())
@@ -393,4 +398,37 @@ func sanitizeReply(value string) string {
 		value = value[:300]
 	}
 	return value
+}
+
+func remotePolicyMatched(policy remotedomain.Effective) bool {
+	return policy.Matched
+}
+
+// remotePolicySuppresses implements the remote-domain controls that apply to
+// automatic traffic after a message has already been composed: out-of-office
+// replies, Sieve forwarding, generated delivery reports and forwarded meeting
+// invitations. The copy is intentionally conservative: only headers defined by
+// RFC 3834 or produced by our own Sieve script trigger a suppression.
+func remotePolicySuppresses(headers textproto.MIMEHeader, body []byte, policy remotedomain.Effective) bool {
+	if headers == nil {
+		return false
+	}
+	autoSubmitted := strings.ToLower(strings.TrimSpace(headers.Get("Auto-Submitted")))
+	if (autoSubmitted == "auto-replied" || strings.HasPrefix(autoSubmitted, "auto-replied;")) && !policy.AutoReplyAllowed() {
+		return true
+	}
+	if strings.HasPrefix(autoSubmitted, "auto-forwarded") && !policy.AllowAutoForwarding {
+		return true
+	}
+	contentType := strings.ToLower(headers.Get("Content-Type"))
+	if strings.Contains(contentType, "multipart/report") && strings.Contains(contentType, "delivery-status") && !policy.AllowNonDeliveryReports {
+		return true
+	}
+	if strings.Contains(contentType, "text/calendar") && !policy.AllowMeetingForward {
+		lowerBody := strings.ToLower(string(body))
+		if strings.Contains(lowerBody, "method:forward") || strings.Contains(strings.ToLower(headers.Get("X-Alt8Mail-Meeting-Forward")), "true") {
+			return true
+		}
+	}
+	return false
 }

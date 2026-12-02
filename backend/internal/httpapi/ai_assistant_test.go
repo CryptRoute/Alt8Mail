@@ -35,7 +35,7 @@ func TestAIConversationTranscriptKeepsRecentThreadContext(t *testing.T) {
 			"fromEmail": "two@example.com", "subject": "Re: Kickoff", "date": "2026-10-28T10:00:00Z",
 			"toText": "avery@example.com", "ccText": "team@example.com", "bodyText": "Latest message",
 		},
-	}, 4000)
+	}, 4000, true, true)
 	for _, expected := range []string{"one@example.com", "First message", "two@example.com", "Latest message", "Cc: team@example.com"} {
 		if !strings.Contains(transcript, expected) {
 			t.Fatalf("transcript missing %q:\n%s", expected, transcript)

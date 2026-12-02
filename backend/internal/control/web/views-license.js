@@ -113,13 +113,13 @@ function featureChips(license) {
   const shown = missing.slice(0, 8).map((feature) => labelFor(feature));
   const more = missing.length > shown.length ? ` and ${missing.length - shown.length} more` : '';
   const detail = license?.state === 'unlicensed'
-    ? 'The community edition includes 25 active users and the core mail platform. Paid capabilities are locked until a license is uploaded.'
+    ? 'The Community Edition includes the core mail platform with unlimited users. Paid capabilities are locked until a license is uploaded and seats are assigned.'
     : license?.state === 'invalid'
       ? 'Paid capabilities are locked until a valid license is uploaded.'
       : license?.state === 'expired'
         ? 'Paid capabilities are disabled while the license is expired.'
         : 'The active license does not include every paid capability.';
-  const action = `${upgradeButton(license, license?.state === 'expired' ? 'Renew plan' : 'Upgrade plan')} ${docsLink()}`;
+  const action = `${upgradeButton(license, license?.state === 'expired' ? 'Renew edition' : 'Upgrade edition')} ${docsLink()}`;
   return `${entitled}
     <div class="mt-3">${ui.inlineNotice('info', 'Paid capabilities', `${detail} Locked: ${shown.join(', ')}${more}.`, action)}</div>`;
 }
@@ -136,7 +136,7 @@ function statusNotice(license) {
       const detail = license?.filePath
         ? `Alt8Mail is running in the free community edition with unlimited users. No license file was found at ${license.filePath}. Upload a signed token to unlock paid capabilities and set a licensed-user true-up target.`
         : 'Alt8Mail is running in the free community edition with unlimited users. No license path is configured (CONTROL_LICENSE_FILE is empty). Upload cannot be stored until a path is configured.';
-      return `${ui.emptyState('Community edition · unlimited users', detail, `${upgradeButton(license, 'View plans')} ${docsLink()}`, 'key')}
+      return `${ui.emptyState('Community edition · unlimited users', detail, `${upgradeButton(license, 'View editions')} ${docsLink()}`, 'key')}
         <p class="form-note license-file-note">Configured path: <span class="mono break-all">${esc(filePathText(license))}</span></p>`;
     }
     case 'invalid': {
@@ -163,7 +163,7 @@ function statusNotice(license) {
         license?.trial ? 'warning' : 'good',
         license?.trial ? 'Trial license active' : 'The license is active',
         license?.trial
-          ? `This is a ${esc(license?.plan || 'enterprise')} trial. It ends on ${fmt.dateOnly(license.expiresAt)} — ${expirySummary(license)}. Upload a full license before the trial expires to keep paid capabilities.`
+          ? `This is a ${esc(license?.edition || license?.plan || 'enterprise')} trial. It ends on ${fmt.dateOnly(license.expiresAt)} — ${expirySummary(license)}. Upload a full license before the trial expires to keep paid capabilities.`
           : `The license is valid. The webmail enables paid features after it loads this file. It expires on ${fmt.dateOnly(license.expiresAt)} (${expirySummary(license)}).`,
         docs,
       )}`;
@@ -247,7 +247,7 @@ function seatMarkup(license) {
       ['Counting rule', 'Active, non-deleted users; platform system administrators excluded'],
     ], 'is-3')}</div>
     <div class="mt-3">${upgradeButton(license, 'Unlock paid features')}</div>
-    <p class="form-note">The community edition does not limit active users. Paid plans use a licensed-user count for true-up and never block mail delivery or user creation.</p>`;
+    <p class="form-note">The Community Edition does not limit users. Paid editions unlock capabilities through assigned license seats; mail delivery and user creation are never blocked.</p>`;
   }
   const source = license?.seatSource === 'community' ? 'community' : 'licensed';
   const over = Math.max(0, used - seats);

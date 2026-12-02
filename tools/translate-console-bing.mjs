@@ -9,6 +9,10 @@
  * Usage:
  *   node tools/translate-console-bing.mjs --all --only new-keys.json [--limit N]
  *   node tools/translate-console-bing.mjs --locale ar --only new-keys.json
+ *
+ * Set STRICT_TRANSLATION=1 to abort instead of writing the English source when
+ * a single phrase cannot be translated. Bulk runs use this so a provider
+ * outage cannot silently produce an English "translation".
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -49,9 +53,17 @@ const BING_LOCALE = {
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const placeholderPattern = /\{[A-Za-z0-9_]+\}|%(?:\d+\$)?[-+#0 ]*\d*(?:\.\d+)?[vTtbcdoOqxXUeEfFgGspw]/g;
 
+// "Lens" is the Alt8Mail product name, not a camera lens. Keep it out of the
+// machine translator so every locale ships the brand verbatim.
+const brandPattern = /\bAlt8Mail Lens\b|\bLens\b/g;
+
 function protect(text) {
   const values = [];
-  const protectedText = String(text).replace(placeholderPattern, (match) => {
+  let protectedText = String(text).replace(placeholderPattern, (match) => {
+    values.push(match);
+    return `XPHX${values.length - 1}X`;
+  });
+  protectedText = protectedText.replace(brandPattern, (match) => {
     values.push(match);
     return `XPHX${values.length - 1}X`;
   });
@@ -87,6 +99,9 @@ const FORCE_TRANSLATE = new Set([
   "forward", "archive", "trash", "spam", "inbox", "today", "yesterday", "tomorrow",
   "loading", "working", "overview", "settings", "account", "security",
   "connector", "connectors", "total", "reports", "runs", "rules", "invalid", "unsupported",
+  "group", "groups", "member", "members", "resource", "resources", "computed",
+  "accounts", "administrators", "users", "plan", "Saved", "mailboxes", "of", "healthy", "enrolled",
+  "Redirecting...", "Unavailable", "Granted", "Expires", "Location",
 ]);
 
 function keepEnglish(phrase) {
@@ -192,6 +207,7 @@ class BingSession {
 }
 
 const session = new BingSession();
+const strictTranslation = process.env.STRICT_TRANSLATION === "1";
 async function translateBatch(target, batch) {
   const protectedBatch = batch.map((phrase) => protect(phrase).protectedText);
   const text = protectedBatch.join("\n");
@@ -199,12 +215,18 @@ async function translateBatch(target, batch) {
   try {
     lines = (await session.translateText(text, target)).split("\n");
   } catch (error) {
-    if (batch.length <= 1) return [batch[0]];
+    if (batch.length <= 1) {
+      if (strictTranslation) throw error;
+      return [batch[0]];
+    }
     const middle = Math.ceil(batch.length / 2);
     return [...await translateBatch(target, batch.slice(0, middle)), ...await translateBatch(target, batch.slice(middle))];
   }
   if (lines.length !== batch.length) {
-    if (batch.length <= 1) return [batch[0]];
+    if (batch.length <= 1) {
+      if (strictTranslation) throw new Error(`Bing batch shape mismatch for a single phrase`);
+      return [batch[0]];
+    }
     const middle = Math.ceil(batch.length / 2);
     return [...await translateBatch(target, batch.slice(0, middle)), ...await translateBatch(target, batch.slice(middle))];
   }

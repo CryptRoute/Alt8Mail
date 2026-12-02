@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase-help": "Use pelo menos 8 caracteres. Você precisará dessa frase secreta ao importar o pacote baixado no seu navegador.",
   "ui.settings.server-key-export-confirm": "Exportar chave privada",
   "ui.settings.server-key-export-downloaded": "Chave privada exportada",
-  "ui.compose.client-e2ee-attachment-note": "{count} anexo(s) será(ão) criptografado(s) neste navegador junto com a mensagem · limite {limit}."
+  "ui.compose.client-e2ee-attachment-note": "{count} anexo(s) será(ão) criptografado(s) neste navegador junto com a mensagem · limite {limit}.",
+  "mail.recall.title": "Mensagem de recall",
+  "mail.recall.body": "Relembrar esta mensagem dos destinatários internos? Destinatários externos não podem ser recordados.",
+  "mail.recall.confirm": "Lembrar",
+  "mail.recall.requested": "Recall solicitado",
+  "mail.recall.partial": "Lembrança parcialmente concluída",
+  "mail.recall.external": "A recuperação só está disponível para mensagens enviadas dentro da sua organização.",
+  "mail.recall.toast": "Caixa de correio {count} recordada",
+  "mail.recall.toastPlural": "Caixas de correio {count} recordadas"
 }

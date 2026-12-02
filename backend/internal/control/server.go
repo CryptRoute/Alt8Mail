@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/auth"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -25,6 +26,7 @@ type Server struct {
 	logger              *slog.Logger
 	version             string
 	secrets             *secretBox
+	analytics           *analytics.Emitter
 	started             time.Time
 	dummyHash           string
 	hub                 *eventHub
@@ -79,13 +81,17 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{
+	server := &Server{
 		cfg: opts.Config, db: opts.DB, logger: opts.Logger, version: opts.Version,
 		secrets: secrets, started: time.Now(), dummyHash: dummyHash,
 		hub: newEventHub(), probe: newSystemProbe(opts.Config, opts.Logger),
 		importCancel: map[string]context.CancelFunc{}, importWake: make(chan struct{}, 1),
 		updateJobs: map[string]*updateJob{}, termSessions: map[string]*terminalSession{},
-	}, nil
+	}
+	if opts.DB != nil {
+		server.analytics = analytics.NewEmitter(opts.DB, opts.Logger, opts.Config.SecretKey)
+	}
+	return server, nil
 }
 
 func (s *Server) Handler() http.Handler {

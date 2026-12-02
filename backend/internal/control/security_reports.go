@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/analytics"
 	"github.com/CryptRoute/Alt8Mail/backend/internal/threatintel"
 )
 
@@ -277,8 +278,18 @@ func (s *Server) handleSecurityReportReview(w http.ResponseWriter, r *http.Reque
 		writeFromError(w, err)
 		return
 	}
-	var sender, subject string
-	_ = s.db.QueryRow(r.Context(), `SELECT sender_email::text, subject FROM public.security_reports WHERE id=$1`, id).Scan(&sender, &subject)
+	var sender, subject, tenantID, senderDomain string
+	_ = s.db.QueryRow(r.Context(), `SELECT sender_email::text, subject, tenant_id::text, sender_domain::text FROM public.security_reports WHERE id=$1`, id).Scan(&sender, &subject, &tenantID, &senderDomain)
+	if s.analytics != nil && tenantID != "" {
+		_ = s.analytics.Emit(r.Context(), analytics.Event{
+			OccurredAt: time.Now().UTC(), TenantID: tenantID, EventClass: analytics.ClassSecurity,
+			EventType: "security.report.reviewed", SourceSystem: "security_reports",
+			SourceID: "security-report:" + id + ":reviewed:" + status + ":" + time.Now().UTC().Format("20060102150405"),
+			Severity: analytics.SeverityMedium, Outcome: analytics.OutcomeSuccess,
+			ActorKind: analytics.ActorAdmin, ActorEmail: sess.User.Email, Domain: senderDomain,
+			Attributes: map[string]string{"reportId": id, "decision": status},
+		})
+	}
 	syncErr := s.refreshThreatIndicatorsLocked(r.Context())
 	if syncErr != nil {
 		s.logger.Warn("could not synchronize threat indicators after review", "report", id, "err", syncErr)

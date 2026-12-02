@@ -7,12 +7,14 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/enterprise"
 	"github.com/ledongthuc/pdf"
 )
 
@@ -525,10 +527,17 @@ func readableTextStrings(data []byte) string {
 	return cleanExtractedText(builder.String())
 }
 
-func (s *Server) aiAttachmentPromptAndImages(ctx context.Context, userID, sourceMessageID string, ids []string, vision bool) (string, []aiImageAttachment, int, error) {
+func (s *Server) aiAttachmentPromptAndImages(ctx context.Context, tenantID, userID, sourceMessageID string, ids []string, vision bool, policy enterprise.AIContentPolicy) (string, []aiImageAttachment, int, error) {
 	records, err := s.loadAIAttachmentRecords(ctx, userID, sourceMessageID, ids)
 	if err != nil || len(records) == 0 {
 		return "", nil, 0, err
+	}
+	if !policy.IncludeAttachments {
+		return "", nil, 0, fail(http.StatusForbidden, "AI_ATTACHMENTS", "AI attachment access is disabled by the organization's data boundary.")
+	}
+	maxBytes := policy.AttachmentMaxBytes
+	if maxBytes <= 0 || maxBytes > maxAIAttachmentTotalBytes {
+		maxBytes = maxAIAttachmentTotalBytes
 	}
 	items := make([]aiAttachmentContext, 0, len(records))
 	images := []aiImageAttachment{}
@@ -544,8 +553,8 @@ func (s *Server) aiAttachmentPromptAndImages(ctx context.Context, userID, source
 			continue
 		}
 		loadedBytes += int64(len(data))
-		if loadedBytes > maxAIAttachmentTotalBytes {
-			return "", nil, 0, fail(400, "AI_ATTACHMENT_LIMIT", "AI attachment context is limited to 100 MB in total")
+		if loadedBytes > maxBytes {
+			return "", nil, 0, fail(http.StatusBadRequest, "AI_ATTACHMENT_LIMIT", "AI attachment context exceeds the organization's attachment limit")
 		}
 		switch kind {
 		case "pdf":

@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-passphrase": "Výstupná heslová fráza PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Použite aspoň 8 znakov. Túto heslovú frázu budete potrebovať pri importe stiahnutého balíka do vášho prehliadača.",
   "ui.settings.server-key-export-confirm": "Exportovať súkromný kľúč",
-  "ui.settings.server-key-export-downloaded": "Súkromný kľúč bol exportovaný"
+  "ui.settings.server-key-export-downloaded": "Súkromný kľúč bol exportovaný",
+  "mail.recall.title": "Späťvolanie správy",
+  "mail.recall.body": "Chcete túto správu stiahnuť od interných príjemcov? S externými príjemcami nie je možné správu stiahnuť.",
+  "mail.recall.confirm": "Spomenúť si",
+  "mail.recall.requested": "Žiadosť o spätné vyvolanie",
+  "mail.recall.partial": "Pripomenutie čiastočne dokončené",
+  "mail.recall.external": "Spätné vyvolanie je k dispozícii iba pre správy odoslané v rámci vašej organizácie.",
+  "mail.recall.toast": "Schránka {count} bola stiahnutá",
+  "mail.recall.toastPlural": "Schránky {count} boli stiahnuté"
 }

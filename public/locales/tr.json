@@ -5298,5 +5298,13 @@
   "ui.settings.server-key-export-passphrase": "PKCS#12 dışa aktarma parola dizesi",
   "ui.settings.server-key-export-passphrase-help": "En az 8 karakter kullanın. İndirilen paketi tarayıcınıza içe aktardığınızda bu parola dizesine ihtiyacınız olacak.",
   "ui.settings.server-key-export-confirm": "Özel anahtarı dışa aktar",
-  "ui.settings.server-key-export-downloaded": "Özel anahtar dışa aktarıldı"
+  "ui.settings.server-key-export-downloaded": "Özel anahtar dışa aktarıldı",
+  "mail.recall.title": "Mesajı geri çağır",
+  "mail.recall.body": "Bu mesajı dahili alıcılardan geri çağırmak ister misiniz? Harici alıcılar geri çağrılamaz.",
+  "mail.recall.confirm": "Hatırlamak",
+  "mail.recall.requested": "Geri çağrı talep edildi",
+  "mail.recall.partial": "Kısmen tamamlandı",
+  "mail.recall.external": "Geri çağırma yalnızca kuruluşunuz içinde gönderilen mesajlar için kullanılabilir.",
+  "mail.recall.toast": "{count} posta kutusu geri çağrıldı",
+  "mail.recall.toastPlural": "{count} posta kutuları geri çağrıldı"
 }

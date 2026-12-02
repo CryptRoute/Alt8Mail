@@ -177,7 +177,7 @@ func renderForwarding(forwarding map[string]any) []string {
 	if target == "" {
 		return nil
 	}
-	out := []string{"# Mail forwarding"}
+	out := []string{"# Mail forwarding", `addheader :last "Auto-Submitted" "auto-forwarded";`}
 	dateTests := []string{}
 	if forwarding["permanent"] == false {
 		if start := stateString(forwarding, "start"); start != "" {

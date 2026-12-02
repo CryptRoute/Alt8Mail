@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-passphrase-help": "Koristite najmanje 8 znakova. Ovu ćete lozinku trebati prilikom uvoza preuzetog paketa u preglednik.",
   "ui.settings.server-key-export-confirm": "Izvezi privatni ključ",
   "ui.settings.server-key-export-downloaded": "Privatni ključ je izvezen",
-  "ui.settings.client-key-aliases-many": "Ključ preglednika pokriva {count} vlasničkih adresa."
+  "ui.settings.client-key-aliases-many": "Ključ preglednika pokriva {count} vlasničkih adresa.",
+  "mail.recall.title": "Povuci poruku",
+  "mail.recall.body": "Želite li opozvati ovu poruku kod internih primatelja? Poruku nije moguće opozvati kod vanjskih primatelja.",
+  "mail.recall.confirm": "Prisjetiti se",
+  "mail.recall.requested": "Povrat zatražen",
+  "mail.recall.partial": "Djelomično završeno prisjećanje",
+  "mail.recall.external": "Povrat je dostupan samo za poruke poslane unutar vaše organizacije.",
+  "mail.recall.toast": "Sandučić {count} vraćen",
+  "mail.recall.toastPlural": "{count} poštanski sandučići opozvani"
 }

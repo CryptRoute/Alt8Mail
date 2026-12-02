@@ -90,11 +90,15 @@ func (s *Server) adminListAdminSessions(w http.ResponseWriter, r *http.Request) 
 		var id, ip, userAgent, tenantID string
 		var created, lastSeen, expires time.Time
 		if rows.Scan(&id, &ip, &userAgent, &created, &lastSeen, &expires, &tenantID) == nil {
-			result = append(result, map[string]any{
+			entry := map[string]any{
 				"id": id, "current": id == sess.ID, "ip": ip, "device": describeSessionDevice(userAgent),
 				"tenantId": tenantID, "createdAt": formatAdminTime(created),
 				"lastSeenAt": formatAdminTime(lastSeen), "expiresAt": formatAdminTime(expires),
-			})
+			}
+			if location := s.adminGeoLocation(ip); location != nil {
+				entry["location"] = location
+			}
+			result = append(result, entry)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": result, "count": len(result)})

@@ -5408,5 +5408,13 @@
   "ui.settings.server-key-export-passphrase": "Expresie secretă pentru export PKCS#12",
   "ui.settings.server-key-export-passphrase-help": "Folosiți cel puțin 8 caractere. Veți avea nevoie de această expresie secretă când importați pachetul descărcat în browserul dvs.",
   "ui.settings.server-key-export-confirm": "Exportați cheia privată",
-  "ui.settings.server-key-export-downloaded": "Cheia privată a fost exportată"
+  "ui.settings.server-key-export-downloaded": "Cheia privată a fost exportată",
+  "mail.recall.title": "Retrage mesaj",
+  "mail.recall.body": "Să retrag acest mesaj de la destinatarii interni? Destinatarii externi nu pot fi retrași.",
+  "mail.recall.confirm": "Rechemare",
+  "mail.recall.requested": "Retragere solicitată",
+  "mail.recall.partial": "Retragere parțial completată",
+  "mail.recall.external": "Retragerea este disponibilă doar pentru mesajele trimise în cadrul organizației dvs.",
+  "mail.recall.toast": "Căsuța poștală {count} a fost rechemata",
+  "mail.recall.toastPlural": "Cutii poștale {count} retrase"
 }

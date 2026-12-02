@@ -16,9 +16,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 dist/
-
+CLAUDE.md
+PROJECT_STATE.md
+install.sh-ARCHIVED
 .worktrees/
 .worktrees/
-
+doc/
+.impeccable/
 # Local mail-crypto fixture generation scratch (never commit private keys)
 backend/internal/mailcrypto/testdata/.tmp/
