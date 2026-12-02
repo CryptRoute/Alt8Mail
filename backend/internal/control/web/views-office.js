@@ -1,5 +1,5 @@
 /* Office engine lifecycle and feature flag (ONLYOFFICE or Collabora). */
-import * as ui from './ui.js?v=3.13.3';
+import * as ui from './ui.js?v=3.13.4';
 
 const esc = ui.esc;
 

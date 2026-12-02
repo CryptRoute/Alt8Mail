@@ -655,6 +655,7 @@ func (s *Server) adminPutDashboardSetup(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusInternalServerError, "DASHBOARD_SETUP", "Could not reset the setup guide")
 			return
 		}
+		value = map[string]any{}
 	}
 	if action != "reset" {
 		value["updatedAt"] = now.Format(time.RFC3339)
