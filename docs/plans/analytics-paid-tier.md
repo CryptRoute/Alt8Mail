@@ -3,6 +3,8 @@
 **Status:** Approved. Phases 0–5 are implemented: event foundation, five Lens surfaces, paid gating with sub-keys, signed evidence packs, benchmark suppression, scheduled digests, CSV/JSON export and scoped API keys. Phase 5.1 (Parquet and destination warehouse sync) remains deferred per §9 until a design partner validates the schema.
 
 **Verification (2026-12-02):** `go build`, `go vet`, the full Go test suite, the disposable-Postgres Lens integration suite and the enterprise module build pass. The only failing Go tests are the three pre-existing Windows symlink-privilege tests in `internal/officeagent`. Playwright checks pass at 1440 px and 390 px, light/dark, German and Arabic RTL, with zero horizontal overflow; community, licensed-without-key, unseated and per-sub-key lock states render the structured teaser. Lens phrases are translated in all 33 console catalogs and the console phrase gate is clean.
+
+**Deployment (2026-12-02):** Enterprise `3.13.0` deployed to staging `172.17.10.71` at `/opt/a8m/releases/3.13.0-enterprise-20261203`; migrations `0128` and `0129` applied to `a8m`; all five services report `3.13.0` and are active. The installed license is valid for 250 seats and carries all 41 catalog keys. Backfill completed with 14,713 events. The signed bundle is `0d0be50321f31c9eca833ec54f80e14c8bde2c7932901af7036bc32a00bfe242`; publication to the live licensing portal remains pending.
 **Date:** 2026-12-02
 **Scope:** Replace the static Usage analytics page shown in `Screenshot 2026-12-02 182615.png` with a cross-cutting paid analytics product for security, deliverability, cost, compliance and reporting.
 **File name:** `docs/plans/analytics-paid-tier.md` (requested). Product name recommendation below.
