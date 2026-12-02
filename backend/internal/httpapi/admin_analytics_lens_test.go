@@ -110,6 +110,12 @@ func TestLensHandlersIntegration(t *testing.T) {
 			if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
 				t.Fatalf("%s returned invalid JSON: %v", tc.path, err)
 			}
+			if tc.name == "compliance" {
+				var coverage []json.RawMessage
+				if err := json.Unmarshal(payload["coverage"], &coverage); err != nil || len(coverage) == 0 {
+					t.Fatalf("compliance coverage must be a non-empty array: %s", payload["coverage"])
+				}
+			}
 		})
 	}
 	// Export and evidence-pack are write paths. Their tables come from 0129.

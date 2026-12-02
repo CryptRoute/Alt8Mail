@@ -20,8 +20,10 @@ import (
 func (s *Server) adminLensCompliance(w http.ResponseWriter, r *http.Request) {
 	tenantID := s.lensTenant(r)
 	req := s.lensRequestFrom(r)
-	coverage := s.buildLensCompliance(r, tenantID, req)
-	writeJSON(w, http.StatusOK, map[string]any{"window": req.JSON(), "coverage": coverage})
+	compliance := s.buildLensCompliance(r, tenantID, req)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"window": req.JSON(), "coverage": compliance.Coverage, "excluded": compliance.Excluded,
+	})
 }
 
 func (s *Server) buildLensCompliance(r *http.Request, tenantID string, req lensRequest) lensCompliance {

@@ -541,7 +541,7 @@ const ADMIN_FEATURE_LABELS = {
   file_governance: "File governance",
   byok: "Customer-managed encryption keys",
   crm_sync: "CRM sync",
-  analytics: "Analytics",
+  analytics: "Alt8Mail Lens",
   migration: "Mail migration",
   ai_triage: "AI triage",
   ai_obligations: "Obligation tracking",

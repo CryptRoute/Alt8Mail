@@ -106,7 +106,7 @@ function lensTeaserPage(teaser) {
       : "The Community Edition shows a 30-day, single-domain preview. Lens adds 13 months, cross-domain correlation, benchmarks, signed evidence and exports.";
   return `<div class="lens-page lens-teaser-page">
     <header class="lens-head">
-      <div><span class="eyebrow">Analytics</span><h1 class="page-title">Alt8Mail Lens</h1>
+      <div><h1 class="page-title">Alt8Mail Lens</h1>
       <p class="page-sub">Security, deliverability, cost and compliance — one connected story for ${lensEsc(domain)}.</p></div>
       <div class="head-actions"><span class="badge neutral">${icon("lock")}${lensEsc(badge)}</span>${teaser?.upgradeUrl ? `<a class="btn primary" href="${lensEsc(teaser.upgradeUrl)}" target="_blank" rel="noopener noreferrer">${icon("sparkles")}Upgrade to Lens</a>` : ""}</div>
     </header>
@@ -150,13 +150,13 @@ function lensFeatureLock(teaser, title) {
 }
 
 function lensLoading() {
-  return `<div class="lens-page"><header class="lens-head"><div><span class="eyebrow">Analytics</span><h1 class="page-title">Alt8Mail Lens</h1><p class="page-sub">Connecting mail, security, cost and compliance signals…</p></div></header>
+  return `<div class="lens-page"><header class="lens-head"><div><h1 class="page-title">Alt8Mail Lens</h1><p class="page-sub">Connecting mail, security, cost and compliance signals…</p></div></header>
     <div class="lens-kpi-grid">${Array.from({ length: 5 }, () => `<div class="lens-kpi lens-skeleton"></div>`).join("")}</div>
     <div class="lens-grid"><div class="lens-panel lens-skeleton tall"></div><div class="lens-panel lens-skeleton tall"></div></div></div>`;
 }
 
 function lensErrorPage(message) {
-  return `<div class="lens-page"><header class="lens-head"><div><span class="eyebrow">Analytics</span><h1 class="page-title">Alt8Mail Lens</h1></div></header>
+  return `<div class="lens-page"><header class="lens-head"><div><h1 class="page-title">Alt8Mail Lens</h1></div></header>
     <div class="lens-panel lens-empty"><span class="lens-empty-mark">${icon("alert")}</span><h2>Could not load Lens</h2><p>${lensEsc(message || "The analytics service did not respond.")}</p><button class="btn secondary" type="button" data-lens-retry>${icon("refresh")}Try again</button></div></div>`;
 }
 
@@ -286,7 +286,7 @@ function lensView() {
 function lensPage() {
   return `<div class="lens-page">
     <header class="lens-head">
-      <div><span class="eyebrow">Analytics</span><h1 class="page-title">Alt8Mail Lens</h1>
+      <div><h1 class="page-title">Alt8Mail Lens</h1>
       <p class="page-sub">The connected story behind mail, security, cost and compliance for ${lensEsc(state.activeTenant?.name || "your organization")}.</p></div>
       <div class="head-actions"><span class="badge active">${icon("sparkles")}${lensEsc(state.license?.editionLabel || "Enterprise Edition")}</span></div>
     </header>
