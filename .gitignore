@@ -16,6 +16,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 dist/
+dist-*/
 CLAUDE.md
 PROJECT_STATE.md
 install.sh-ARCHIVED
