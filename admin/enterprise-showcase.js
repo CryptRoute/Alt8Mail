@@ -332,10 +332,14 @@ function enterpriseShowcaseContent(view, featureKey) {
   const base = known || ENTERPRISE_SHOWCASE.generic;
   const catalog = Array.isArray(state.license?.featureCatalog) ? state.license.featureCatalog : [];
   const feature = featureKey ? catalog.find((item) => item.key === featureKey) : null;
+  // Without a license snapshot the catalog is empty. Fall back to the nav
+  // title so Connectors, Transport rules and the other locked surfaces still
+  // open a plainly named marketing page.
+  const label = feature?.label || enterpriseViewTitles[view] || "";
   return {
     ...base,
-    title: !known && feature?.label ? feature.label : base.title,
-    label: !known && feature?.label ? feature.label : base.shortTitle || feature?.label || enterpriseViewTitles[view] || "Enterprise feature",
+    title: !known && label ? label : base.title,
+    label: !known && label ? label : base.shortTitle || feature?.label || enterpriseViewTitles[view] || "Enterprise feature",
     lead: !known && feature?.description ? feature.description : base.lead,
     featureKey: featureKey || ""
   };

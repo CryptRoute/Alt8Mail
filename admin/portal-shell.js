@@ -176,6 +176,13 @@
       if (link.closest('[data-group="home"]') || link.classList.contains("nav-pin-clone")) return;
       var view = link.dataset.view;
       var control = Array.from(link.children).find(function (child) { return child.classList && child.classList.contains("nav-pin-btn"); });
+      // Locked enterprise items are upgrade entry points, not destinations an
+      // administrator can keep in Quick Access. Hidden items are also skipped
+      // so a stale pin cannot survive a permission or edition change.
+      if (link.hidden || link.classList.contains("nav-locked")) {
+        if (control) control.remove();
+        return;
+      }
       if (control) {
         updatePinControl(control, view);
         return;
@@ -191,7 +198,7 @@
     var dashboard = qs('.nav-link[data-view="overview"]', items);
     var available = pinnedViews.filter(function (view) {
       var link = navLinkFor(view);
-      return Boolean(link && !link.hidden && !link.closest('[data-group="home"]'));
+      return Boolean(link && !link.hidden && !link.classList.contains("nav-locked") && !link.closest('[data-group="home"]'));
     });
     var signature = available.map(function (view) { return view + ":" + pinLabel(view); }).join("|");
     var quick = qs("[data-nav-quick]", items);
@@ -235,6 +242,8 @@
   }
 
   function togglePin(view) {
+    var link = navLinkFor(view);
+    if (!link || link.hidden || link.classList.contains("nav-locked")) return;
     var index = pinnedViews.indexOf(view);
     if (index >= 0) pinnedViews.splice(index, 1);
     else pinnedViews.push(view);

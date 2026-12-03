@@ -184,20 +184,46 @@ function updateChrome() {
   const pending = state.stats?.domains?.pending ?? 0;
   $("#navDomainState").textContent = pending > 0 ? String(pending) : "";
   $$("[data-permission]").forEach((element) => { element.hidden = !can(element.dataset.permission); });
-  const showPaidDiscovery = state.enterprise || state.enterprisePrompts;
   const seatReady = !(state.license?.seatsEnabled === true && state.license?.seatActive === false);
+  const lockLabel = window.A8M_I18N?.t("Enterprise feature") || "Enterprise feature";
   $$(".nav-link[data-view]").forEach((element) => {
-    const paid = paidViews.has(element.dataset.view);
+    const view = element.dataset.view;
+    const paid = paidViews.has(view);
     const permitted = !element.dataset.permission || can(element.dataset.permission);
-    const enterpriseOnly = element.dataset.enterpriseOnly;
-    const entitled = !enterpriseOnly || (state.enterprise && enterpriseEntitled(enterpriseOnly));
-    if (!permitted || !entitled || (paid && !showPaidDiscovery) || (!seatReady && (paid || enterpriseOnly))) {
+    const feature = element.dataset.enterpriseOnly || "";
+    const featureEntitled = !feature || (state.enterprise && enterpriseEntitled(feature));
+    // Lens is a paid surface with its own teaser page, so it is not in
+    // paidViews. It still needs the same lock treatment as the paid views.
+    const lens = view === "analytics";
+    const lensEntitled = !lens || (state.enterprise && enterpriseEntitled("analytics"));
+    // Community keeps the full enterprise navigation. A capability that is not
+    // in the active edition is shown with a lock and opens its marketing page,
+    // instead of disappearing from the rail.
+    const locked = Boolean(
+      (paid && !state.enterprise)
+      || (feature && !featureEntitled)
+      || (lens && !lensEntitled)
+    );
+    if (!permitted || (!seatReady && (paid || feature || lens))) {
       element.hidden = true;
+      element.classList.remove("nav-locked");
+      element.querySelector(".nav-lock")?.remove();
+      element.removeAttribute("title");
+      element.removeAttribute("aria-description");
       return;
     }
-    element.hidden = false;
-    const locked = paid && !state.enterprise;
     element.classList.toggle("nav-locked", locked);
+    // Set the lock state before revealing the item so the portal shell's
+    // mutation observer never sees a visible, unlocked link first and adds a
+    // pin control that would immediately have to be removed.
+    element.hidden = false;
+    if (locked) {
+      element.title = lockLabel;
+      element.setAttribute("aria-description", lockLabel);
+    } else {
+      element.removeAttribute("title");
+      element.removeAttribute("aria-description");
+    }
     let lock = element.querySelector(".nav-lock");
     if (locked && !lock) {
       const ns = "http://www.w3.org/2000/svg";
@@ -462,6 +488,12 @@ function route() {
   state.view = views.has(view) ? view : "overview";
   const required = { overview: "tenant.read", users: "users.read", "user-detail": "users.read", "import-users": "users.create", "import-mailboxes": "users.create", groups: "groups.read", resources: "resources.read", "team-inboxes": "groups.read", "org-units": "orgunits.read", domains: "domains.read", "domain-detail": "domains.read", "remote-domains": "mailflow.read", "mail-flow": "mailflow.read", migration: "users.read", "migration-endpoints": "users.read", "migration-reports": "users.read", trace: "mailflow.read", reports: "reports.read", rules: "mailflow.read", connectors: "mailflow.read", roles: "roles.read", provisioning: "roles.manage", policies: "policies.read", addons: "policies.read", storage: "policies.read", ai: "policies.read", "ai-governance": "policies.read", quarantine: "users.security", audit: "audit.read", compliance: "legal.read", integrations: "siem.read", analytics: "analytics.read", crm: "crm.read", workspace: "groups.read", mcp: "policies.read", identity: "policies.read", "support-ops": "tenant.read", backup: "tenant.read", tenants: "system.tenants.manage", settings: "tenant.read" }[state.view];
   if (required && !can(required)) { state.view = "overview"; location.hash = "#/overview"; return; }
+  // Mark the rail selection before any preview return. Locked items open a
+  // marketing page, and the administrator should still see which nav item
+  // they are on rather than leaving the previous item highlighted.
+  const navView = ["user-detail", "import-users", "import-mailboxes"].includes(state.view) ? "users" : state.view === "domain-detail" ? "domains" : state.view;
+  $$(".nav-link[data-view]").forEach((link) => link.classList.toggle("active", link.dataset.view === navView));
+  $("#sidebar").classList.remove("open");
   const featureView = featureViews[state.view];
   if (state.license?.seatsEnabled === true && state.license?.seatActive === false && (featureView || paidViews.has(state.view)) && state.view !== "enterprise-features") {
     renderSeatRequired();
@@ -479,9 +511,6 @@ function route() {
     renderEnterprisePreview("tenants", "multi_tenant");
     return;
   }
-  const navView = ["user-detail", "import-users", "import-mailboxes"].includes(state.view) ? "users" : state.view === "domain-detail" ? "domains" : state.view;
-  $$(".nav-link[data-view]").forEach((link) => link.classList.toggle("active", link.dataset.view === navView));
-  $("#sidebar").classList.remove("open");
   switch (state.view) {
     case "overview": renderOverview(); break;
     case "users": renderUsers(); break;
