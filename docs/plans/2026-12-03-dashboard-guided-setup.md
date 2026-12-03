@@ -1,6 +1,6 @@
 # Admin Dashboard — Guided Setup and Default Tabs
 
-**Status:** Implemented and deployed as enterprise 3.13.4 on 2026-12-03.
+**Status:** Implemented and deployed as enterprise 3.13.5 on 2026-12-03.
 
 ## Goal
 
