@@ -339,7 +339,6 @@ export const state = {
   signaturePickerSessionId: null,
   identityEditor: null,
   spellcheck: null,
-  spellChecker: null,
   knownInboxIds: null,
   knownSnoozeDueIds: new Set(),
   mailClient: null,

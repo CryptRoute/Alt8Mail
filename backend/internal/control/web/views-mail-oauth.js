@@ -1,5 +1,5 @@
 /* Mail OAuth: server-wide Gmail and Microsoft sign-in applications. */
-import * as ui from './ui.js?v=3.13.7';
+import * as ui from './ui.js?v=3.13.8';
 
 const esc = ui.esc;
 

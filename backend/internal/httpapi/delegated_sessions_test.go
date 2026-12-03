@@ -56,6 +56,7 @@ func TestDelegatedReadOnlyBlocksSending(t *testing.T) {
 		path   string
 	}{
 		{http.MethodPost, "/api/send"},
+		{http.MethodPost, "/api/send/preflight"},
 		{http.MethodPost, "/api/outbox/abc/send-now"},
 		{http.MethodPatch, "/api/outbox/abc"},
 		{http.MethodPost, "/api/reactions"},

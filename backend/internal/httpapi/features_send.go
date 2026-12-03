@@ -62,6 +62,65 @@ type outboxPatch struct {
 	ScheduledFor   string  `json:"scheduledFor"`
 }
 
+type sendPreflightBody struct {
+	AccountID string `json:"accountId"`
+	FromEmail string `json:"fromEmail"`
+}
+
+// preflightSend lets the composer fail fast on an unverified sender domain,
+// before local spell-checking can delay the user. The authoritative check
+// still runs inside sendMessage; this handler deliberately does not queue,
+// write drafts or mutate state.
+func (s *Server) preflightSend(w http.ResponseWriter, r *http.Request) {
+	sess := s.requireSessionFromContext(r)
+	var body sendPreflightBody
+	if !s.decodeBody(w, r, &body, 64*1024) {
+		return
+	}
+	account, err := s.resolveMailAccount(r.Context(), sess.User.ID, body.AccountID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "ACCOUNT_NOT_FOUND", "Mail account not found")
+		return
+	}
+	fromEmail := strings.TrimSpace(body.FromEmail)
+	if account.Kind == mailAccountKindExternal {
+		if fromEmail == "" {
+			fromEmail = account.Email
+		}
+		if !strings.EqualFold(fromEmail, account.Email) {
+			writeError(w, http.StatusForbidden, "BAD_FROM", "Choose the connected account address as the From identity")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "fromEmail": fromEmail})
+		return
+	}
+	if fromEmail == "" {
+		fromEmail = sess.User.Email
+	}
+	var allowed bool
+	if err := s.store.DB.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM public.users
+			WHERE id = $1 AND lower(email::text) = lower($2) AND status = 'active'
+			UNION ALL
+			SELECT 1 FROM public.user_aliases
+			WHERE user_id = $1 AND lower(email::text) = lower($2) AND active = true AND can_send = true
+		)
+	`, sess.User.ID, fromEmail).Scan(&allowed); err != nil {
+		writeError(w, http.StatusInternalServerError, "PREFLIGHT", "Could not validate the sender identity")
+		return
+	}
+	if !allowed {
+		writeError(w, http.StatusForbidden, "BAD_FROM", "That From identity is not available for sending")
+		return
+	}
+	if err := s.enforceSenderDomainDNS(r.Context(), sess.User.TenantID, fromEmail); err != nil {
+		writeFromError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "fromEmail": fromEmail})
+}
+
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireSessionFromContext(r)
 	var body sendBody

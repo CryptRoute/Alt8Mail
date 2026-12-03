@@ -66,7 +66,7 @@ func delegatedSendPath(method, path string) bool {
 	if method == http.MethodGet || method == http.MethodHead {
 		return false
 	}
-	if path == "/api/send" || strings.HasSuffix(path, "/send-now") ||
+	if path == "/api/send" || path == "/api/send/preflight" || strings.HasSuffix(path, "/send-now") ||
 		path == "/api/reactions" || strings.HasSuffix(path, "/reaction") ||
 		strings.HasPrefix(path, "/api/reaction-rules") || path == "/api/sieve" ||
 		(strings.HasPrefix(path, "/api/outbox/") && method == http.MethodPatch) {

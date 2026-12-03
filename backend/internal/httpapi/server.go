@@ -382,6 +382,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/drafts/{id}", s.requireUser(s.deleteDraft))
 
 	mux.HandleFunc("POST /api/send", s.requireUser(s.sendMessage))
+	mux.HandleFunc("POST /api/send/preflight", s.requireUser(s.preflightSend))
 	mux.HandleFunc("GET /api/outbox", s.requireUser(s.getOutbox))
 	mux.HandleFunc("POST /api/outbox/{id}/cancel", s.requireUser(s.cancelSend))
 	mux.HandleFunc("PATCH /api/outbox/{id}", s.requireUser(s.patchOutbox))

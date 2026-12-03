@@ -6579,7 +6579,7 @@ const MAIL_ACCOUNT_PROVIDERS = [
   }
 ];
 
-const MAIL_PROVIDER_ASSET_VERSION = "3.13.7";
+const MAIL_PROVIDER_ASSET_VERSION = "3.13.8";
 
 function normalizeMailProviderId(value) {
   const provider = String(value || "").toLowerCase().trim();
@@ -16248,7 +16248,9 @@ function upsertDraftMessage(draft) {
 /* ============================================================
    Alt8Mail Intelligence · pre-send spell check
    ============================================================ */
-const SPELLCHECK_PRODUCT_WORDS = new Set(["alt8mail", "a8m", "lynxkeep", "webmail", "dovecot", "postfix", "rspamd", "clamav"]);
+const spellcheckPending = new Map();
+let spellcheckWorker = null;
+let spellcheckRequestSeq = 0;
 
 function spellcheckIgnoredWords() {
   try {
@@ -16274,84 +16276,206 @@ function spellSuggestionCase(source, suggestion) {
   return suggestion;
 }
 
-async function loadSpellChecker() {
-  if (state.spellChecker) return state.spellChecker;
-  if (typeof window.Typo !== "function") throw new Error(t("ui.alt8mail-intelligence-pre-send-spell-che.spell-check-dictionary-is-unavailable"));
-  const [aff, dic] = await Promise.all([
-    fetch("/vendor/en_US.aff", { credentials: "same-origin", cache: "force-cache" }).then((response) => {
-      if (!response.ok) throw new Error(t("ui.alt8mail-intelligence-pre-send-spell-che.spell-check-dictionary-could-not-be-loaded"));
-      return response.text();
-    }),
-    fetch("/vendor/en_US.dic", { credentials: "same-origin", cache: "force-cache" }).then((response) => {
-      if (!response.ok) throw new Error(t("ui.alt8mail-intelligence-pre-send-spell-che.spell-check-dictionary-could-not-be-loaded"));
-      return response.text();
-    })
-  ]);
-  state.spellChecker = new window.Typo("en_US", aff, dic);
-  return state.spellChecker;
+function spellcheckIssueRow(word) {
+  const key = String(word || "").toLowerCase();
+  return Array.from(document.querySelectorAll("#spellcheckIssues [data-spell-issue]"))
+    .find((row) => row.getAttribute("data-spell-issue") === key) || null;
 }
 
-function collectSpellIssues(checker, text) {
-  const cleaned = String(text || "")
-    .replace(/https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b[\w-]+\.(?:png|jpe?g|gif|pdf|docx?|xlsx?|pptx?|zip|txt)\b/gi, " ");
-  const ignored = spellcheckIgnoredWords();
-  const seen = new Map();
-  const words = [];
-  if (typeof Intl !== "undefined" && Intl.Segmenter) {
-    const segmenter = new Intl.Segmenter("en", { granularity: "word" });
-    for (const part of segmenter.segment(cleaned)) {
-      if (part.isWordLike) words.push(part.segment);
-    }
-  } else {
-    words.push(...(cleaned.match(/[A-Za-z][A-Za-z'’-]*/g) || []));
+function spellcheckSuggestionMarkup(word, suggestions) {
+  if (!suggestions.length) return `<span class="spellcheck-no-suggestion">${t("ui.alt8mail-intelligence-pre-send-spell-che.no-suggestions")}</span>`;
+  return suggestions.map((suggestion) => `<button type="button" data-spell-word="${esc(word)}" data-spell-suggestion="${esc(suggestion)}">${esc(suggestion)}</button>`).join("");
+}
+
+function updateSpellcheckSuggestions(word, suggestions) {
+  const review = state.spellcheck;
+  if (!review) return;
+  const issue = review.issues.find((item) => item.word.toLowerCase() === String(word || "").toLowerCase());
+  if (!issue) return;
+  issue.suggestions = suggestions;
+  review.pending.delete(issue.word.toLowerCase());
+  const holder = spellcheckIssueRow(issue.word)?.querySelector("[data-spell-suggestion-list]");
+  if (!holder) return;
+  holder.innerHTML = spellcheckSuggestionMarkup(issue.word, suggestions);
+  const picked = review.choices.get(issue.word.toLowerCase());
+  if (picked) {
+    holder.querySelectorAll("[data-spell-suggestion]").forEach((button) => {
+      button.classList.toggle("is-picked", button.getAttribute("data-spell-suggestion") === picked);
+    });
   }
-  for (const raw of words) {
-    const word = String(raw || "").replace(/^['’-]+|['’-]+$/g, "");
-    if (word.length < 3 || /\d/.test(word)) continue;
-    if (/^[A-Z]{2,6}$/.test(word)) continue;
-    const key = word.toLowerCase();
-    if (ignored.has(key) || SPELLCHECK_PRODUCT_WORDS.has(key)) continue;
-    if (checker.check(word) || checker.check(key)) continue;
-    let issue = seen.get(key);
-    if (!issue) {
-      const suggestions = (checker.suggest(key, 4) || [])
-        .filter((suggestion) => suggestion && suggestion.toLowerCase() !== key)
-        .slice(0, 4)
-        .map((suggestion) => spellSuggestionCase(word, suggestion));
-      issue = { word, count: 0, suggestions };
-      seen.set(key, issue);
-    }
-    issue.count += 1;
-    if (seen.size >= 50) break;
+}
+
+function markSpellcheckSuggestionsDone() {
+  const review = state.spellcheck;
+  if (!review) return;
+  for (const key of Array.from(review.pending)) {
+    const issue = review.issues.find((item) => item.word.toLowerCase() === key);
+    if (!issue) continue;
+    const holder = spellcheckIssueRow(issue.word)?.querySelector("[data-spell-suggestion-list]");
+    if (holder) holder.innerHTML = `<span class="spellcheck-no-suggestion">${t("ui.alt8mail-intelligence-pre-send-spell-che.no-suggestions")}</span>`;
   }
-  return Array.from(seen.values());
+  review.pending.clear();
+}
+
+function resetSpellcheckWorker(error) {
+  const worker = spellcheckWorker;
+  spellcheckWorker = null;
+  if (worker) {
+    try { worker.terminate(); } catch {}
+  }
+  for (const pending of spellcheckPending.values()) pending.reject(error || new Error("spellcheck-worker"));
+  spellcheckPending.clear();
+  if (state.spellcheck) markSpellcheckSuggestionsDone();
+}
+
+function getSpellcheckWorker() {
+  if (spellcheckWorker) return spellcheckWorker;
+  if (typeof Worker !== "function") throw new Error("spellcheck-worker-unavailable");
+  const worker = new Worker("/spellcheck-worker.js", { type: "module" });
+  worker.addEventListener("message", handleSpellcheckWorkerMessage);
+  worker.addEventListener("error", (event) => {
+    event.preventDefault();
+    resetSpellcheckWorker(new Error("spellcheck-worker-error"));
+  });
+  spellcheckWorker = worker;
+  return worker;
+}
+
+function handleSpellcheckWorkerMessage(event) {
+  const data = event.data || {};
+  if (!data.id) return;
+  const pending = spellcheckPending.get(data.id);
+  if (data.type === "issues" && pending) {
+    spellcheckPending.delete(data.id);
+    pending.resolve(data);
+    return;
+  }
+  if (data.type === "error" && pending) {
+    spellcheckPending.delete(data.id);
+    pending.reject(new Error(data.code || "spellcheck"));
+    return;
+  }
+  const review = state.spellcheck;
+  if (!review || review.requestId !== data.id) {
+    if (data.type === "error") resetSpellcheckWorker(new Error(data.code || "spellcheck"));
+    return;
+  }
+  if (data.type === "suggestions") {
+    updateSpellcheckSuggestions(data.word, data.suggestions || []);
+  } else if (data.type === "done" || data.type === "error") {
+    markSpellcheckSuggestionsDone();
+  }
+}
+
+function checkSpellingText(text) {
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = getSpellcheckWorker();
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const id = ++spellcheckRequestSeq;
+    const timer = setTimeout(() => {
+      if (!spellcheckPending.has(id)) return;
+      spellcheckPending.delete(id);
+      try { worker.postMessage({ type: "cancel", id }); } catch {}
+      reject(new Error("spellcheck-timeout"));
+    }, 15000);
+    spellcheckPending.set(id, {
+      resolve: (result) => { clearTimeout(timer); resolve(result); },
+      reject: (error) => { clearTimeout(timer); reject(error); }
+    });
+    try {
+      worker.postMessage({ type: "check", id, text, ignored: Array.from(spellcheckIgnoredWords()) });
+    } catch (error) {
+      clearTimeout(timer);
+      spellcheckPending.delete(id);
+      reject(error);
+    }
+  });
+}
+
+function spellcheckLanguageName(code) {
+  try {
+    if (typeof Intl !== "undefined" && Intl.DisplayNames) {
+      const value = new Intl.DisplayNames([currentLocale()], { type: "language" }).of(code);
+      if (value) return value;
+    }
+  } catch {
+    // Fall through to the ISO code.
+  }
+  return String(code || "").toUpperCase();
+}
+
+function renderSpellcheckLanguages(review) {
+  const holder = document.getElementById("spellcheckLanguages");
+  if (!holder) return;
+  const languages = Array.from(new Set(review.languages || [])).filter((code) => code && code !== "und");
+  const checked = new Set(review.checked || []);
+  if (!languages.some((code) => code !== "eng")) {
+    holder.hidden = true;
+    holder.innerHTML = "";
+    return;
+  }
+  holder.hidden = false;
+  holder.innerHTML = `<span class="spellcheck-language-label">${esc(t("settings.language"))}</span>` +
+    languages.map((code) => {
+      const name = spellcheckLanguageName(code);
+      const isChecked = checked.has(code);
+      return `<span class="spellcheck-language-chip${isChecked ? " is-checked" : " is-skipped"}" title="${esc(name)}">${isChecked ? `<svg class="icon-sm" aria-hidden="true"><use href="#i-check"/></svg>` : ""}<span>${esc(name)}</span></span>`;
+    }).join("");
 }
 
 function renderSpellcheckDialog(issues) {
   const holder = document.getElementById("spellcheckIssues");
-  holder.innerHTML = issues.map((issue) => `
-    <div class="spellcheck-issue" data-spell-issue="${esc(issue.word.toLowerCase())}">
-      <div class="spellcheck-word"><strong>${esc(issue.word)}</strong><span>${issue.count} occurrence${issue.count === 1 ? "" : "s"}</span></div>
+  holder.innerHTML = issues.map((issue) => {
+    const word = esc(issue.word);
+    const key = esc(issue.word.toLowerCase());
+    return `<div class="spellcheck-issue" data-spell-issue="${key}">
+      <div class="spellcheck-word"><strong>${word}</strong><span>${issue.count} occurrence${issue.count === 1 ? "" : "s"}</span></div>
       <div class="spellcheck-suggestions">
-        ${issue.suggestions.length ? issue.suggestions.map((suggestion) => `<button type="button" data-spell-word="${esc(issue.word)}" data-spell-suggestion="${esc(suggestion)}">${esc(suggestion)}</button>`).join("") : `<span class="spellcheck-no-suggestion">${t("ui.alt8mail-intelligence-pre-send-spell-che.no-suggestions")}</span>`}
-        <button type="button" class="spellcheck-ignore" data-spell-ignore="${esc(issue.word)}">${t("ui.alt8mail-intelligence-pre-send-spell-che.ignore")}</button>
-        <button type="button" class="spellcheck-ignore" data-spell-add="${esc(issue.word)}">${t("ui.alt8mail-intelligence-pre-send-spell-che.add-to-dictionary")}</button>
+        <span class="spellcheck-suggestion-list" data-spell-suggestion-list>${issue.suggestions?.length ? spellcheckSuggestionMarkup(issue.word, issue.suggestions) : `<span class="spellcheck-suggestion-pending" aria-hidden="true"><i></i><i></i><i></i></span>`}</span>
+        <button type="button" class="spellcheck-ignore" data-spell-ignore="${word}">${t("ui.alt8mail-intelligence-pre-send-spell-che.ignore")}</button>
+        <button type="button" class="spellcheck-ignore" data-spell-add="${word}">${t("ui.alt8mail-intelligence-pre-send-spell-che.add-to-dictionary")}</button>
       </div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 }
 
-function openSpellcheckDialog(session, issues, action) {
-  state.spellcheck = { sessionId: session.id, issues, choices: new Map(), action: action === "schedule" ? "schedule" : "send" };
+function openSpellcheckDialog(session, issues, action, result) {
+  const review = {
+    requestId: result.id,
+    sessionId: session.id,
+    issues,
+    choices: new Map(),
+    action: action === "schedule" ? "schedule" : "send",
+    languages: Array.isArray(result.languages) ? result.languages : [],
+    checked: Array.isArray(result.checked) ? result.checked : [],
+    pending: new Set(issues.map((issue) => issue.word.toLowerCase()))
+  };
+  state.spellcheck = review;
   document.getElementById("spellcheckSubtitle").textContent = tn("ui.spellcheck.subtitle", issues.length, { count: issues.length });
+  renderSpellcheckLanguages(review);
   renderSpellcheckDialog(issues);
   spellcheckOverlay.hidden = false;
   const status = session.el?.querySelector("[data-compose-status]");
   if (status) status.textContent = t("ui.alt8mail-intelligence-pre-send-spell-che.review-spelling-before-sending");
-  setTimeout(() => document.querySelector("#spellcheckIssues [data-spell-suggestion]")?.focus(), 80);
+  setTimeout(() => document.querySelector("#spellcheckIssues [data-spell-ignore]")?.focus(), 80);
+  try {
+    getSpellcheckWorker().postMessage({ type: "suggest", id: review.requestId, words: issues.map((issue) => issue.word) });
+  } catch {
+    markSpellcheckSuggestionsDone();
+  }
 }
 
 function closeSpellcheckDialog() {
-  const sessionId = state.spellcheck?.sessionId;
+  const review = state.spellcheck;
+  const sessionId = review?.sessionId;
+  if (review?.requestId && spellcheckWorker) {
+    try { spellcheckWorker.postMessage({ type: "cancel", id: review.requestId }); } catch {}
+  }
   spellcheckOverlay.hidden = true;
   state.spellcheck = null;
   const session = sessionId ? sessionById(sessionId) : null;
@@ -16360,22 +16484,54 @@ function closeSpellcheckDialog() {
 
 async function runSpellCheckBeforeSend(session, action = "send") {
   if (!session || !state.preferences.spellCheckEnabled || session.spellCheckBypass) return true;
-  if (!String(state.preferences.language || "en").toLowerCase().startsWith("en")) return true;
   const status = session.el?.querySelector("[data-compose-status]");
   if (status) status.textContent = t("ui.alt8mail-intelligence-pre-send-spell-che.alt8mail-intelligence-is-checking-spelling");
   try {
-    const checker = await loadSpellChecker();
-    const issues = collectSpellIssues(checker, `${session.subject}\n${session.body}`);
-    if (!issues.length) {
+    const result = await checkSpellingText(`${session.subject}\n\n${session.body}`);
+    if (!result.issues.length) {
       updateComposeStatus(session);
       return true;
     }
-    openSpellcheckDialog(session, issues, action);
+    openSpellcheckDialog(session, result.issues, action, result);
     return false;
-  } catch {
+  } catch (error) {
+    console.error("[alt8mail] spell check failed", error);
     updateComposeStatus(session);
     showToast(t("ui.alt8mail-intelligence-pre-send-spell-che.spell-check-is-unavailable-right-now-sending-wit"), "error");
     return true;
+  }
+}
+
+// Validate the sender domain before spending time on spelling suggestions.
+// The server performs the same authoritative DNS check again while queueing
+// the message; this preflight only exists so the domain alert is immediate.
+async function preflightComposeSender(session) {
+  if (!session) return { ok: true };
+  try {
+    await api("/api/send/preflight", {
+      method: "POST",
+      body: {
+        accountId: session.accountId || composeAccountIdFor(session.fromEmail),
+        fromEmail: session.fromEmail || ""
+      }
+    });
+    return { ok: true };
+  } catch (error) {
+    if (error.code === "DOMAIN_DNS_REQUIRED") {
+      session.error = error.message;
+      updateComposeStatus(session);
+      openDomainBlockedDialog(error.details || {});
+      return { ok: false, error };
+    }
+    if (["BAD_FROM", "ACCOUNT_NOT_FOUND", "ACCOUNT_POLICY", "ACCOUNT_REAUTH"].includes(error.code)) {
+      session.error = error.message;
+      updateComposeStatus(session);
+      showError(error);
+      return { ok: false, error };
+    }
+    // A network or preflight-only failure must not block the real send: the
+    // /api/send path still has the authoritative check and the offline queue.
+    return { ok: true };
   }
 }
 
@@ -16759,6 +16915,11 @@ async function sendComposeSession(id) {
   }
   const outgoingKey = offlineSendKey();
   try {
+    const senderDomain = await preflightComposeSender(session);
+    if (!senderDomain.ok) {
+      if (sendButton) sendButton.disabled = false;
+      return;
+    }
     const spellingOK = await runSpellCheckBeforeSend(session);
     if (!spellingOK) {
       if (sendButton) sendButton.disabled = false;
@@ -17206,6 +17367,14 @@ async function confirmScheduledSend() {
   }
   const clientSide = session.clientSide || clientSideEncryption();
   try {
+    const senderDomain = await preflightComposeSender(session);
+    if (!senderDomain.ok) {
+      if (senderDomain.error?.code === "DOMAIN_DNS_REQUIRED") {
+        scheduleWarning.hidden = false;
+        scheduleWarning.textContent = senderDomain.error.message;
+      }
+      return;
+    }
     const spellingOK = await runSpellCheckBeforeSend(session, "schedule");
     if (!spellingOK) return;
     if (!clientSide && !(await runComposeDataProtectionCheck(session))) return;
