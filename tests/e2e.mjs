@@ -1304,6 +1304,7 @@ try {
     return {
       background: overlayStyle.backgroundColor,
       pointer: overlayStyle.pointerEvents,
+      maximized: overlay.classList.contains("is-maximized"),
       width: shell.width,
       shellRight: shell.right,
       controlsRight: controls.right,
@@ -1311,8 +1312,15 @@ try {
     };
   })()`);
   check(officeChrome.background === "rgba(0, 0, 0, 0)" && officeChrome.pointer === "none", "Office window floats without a page scrim");
-  check(officeChrome.width < officeChrome.viewportWidth - 100, "a new Office window opens at a focused size instead of filling the page");
+  check(officeChrome.maximized && officeChrome.width >= officeChrome.viewportWidth - 2, "a new Office window opens maximized to the viewport");
   check(officeChrome.controlsRight > officeChrome.shellRight - 32, "Office window controls sit at the far right edge");
+  await page.click("#officeEditorMaximize");
+  await sleep(150);
+  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized') === false"), "Office editor restores its focused size from the maximize control");
+  check(await page.eval("document.getElementById('officeEditorShell').getBoundingClientRect().width < window.innerWidth - 100"), "the restored Office window stays narrower than the viewport");
+  await page.click("#officeEditorMaximize");
+  await sleep(150);
+  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized')"), "Office editor maximizes back to the viewport");
   await page.click("#officeEditorMinimize");
   await sleep(250);
   check(await page.eval("document.getElementById('officeEditorOverlay').hidden === true"), "Office editor minimizes out of the workspace");
@@ -1328,10 +1336,10 @@ try {
   check(await page.eval("document.getElementById('officeEditorOverlay').hidden === false"), "dock tab restores the Office editor after reload");
   await page.click("#officeEditorMaximize");
   await sleep(150);
-  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized')"), "Office editor maximizes to the viewport");
+  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized') === false"), "Office editor restores its padded size");
   await page.click("#officeEditorMaximize");
   await sleep(150);
-  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized') === false"), "Office editor restores its padded size");
+  check(await page.eval("document.getElementById('officeEditorOverlay').classList.contains('is-maximized')"), "Office editor maximizes to the viewport");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(300);
   check(await page.eval("getComputedStyle(document.getElementById('officeEditorOverlay')).position === 'fixed'"), "Office editor uses a fixed overlay on mobile");
