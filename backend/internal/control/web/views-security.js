@@ -1,6 +1,6 @@
 /* TLS, access control, API keys, webhooks and notification views. */
-import * as ui from './ui.js?v=3.13.5';
-import * as i18n from './i18n.js?v=3.13.5';
+import * as ui from './ui.js?v=3.13.6';
+import * as i18n from './i18n.js?v=3.13.6';
 
 const esc = ui.esc;
 const fmt = {

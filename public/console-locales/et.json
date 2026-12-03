@@ -12711,7 +12711,7 @@
   "Thresholds emit an": "Künnised kiirgavad",
   "webhook through the existing signed delivery system.": "veebikonks olemasoleva allkirjastatud kohaletoimetamissüsteemi kaudu.",
   "{count} domain need DNS verification": "{count} domeeni jaoks on vaja DNS-i kinnitamist",
-  "{count} of {target} active users enrolled · {below} users below target.": "{count} registreeritud aktiivset kasutajat · {below} kasutajat alla sihtmargi.",
+  "{count} of {target} active users enrolled · {below} users below target.": "{count} {target} aktiivsest kasutajast registreeritud · {below} kasutajat sihtmärgi all.",
   "{percent} of assigned seats": "{percent} määratud kohast",
   "Setup guide dismissed. You can reopen it from the checklist.": "Paigaldusjuhend tühistatud. Saate selle avada uuesti kontrollnimekirjast.",
   "Setup guide restored.": "Paigaldusjuhend taastatud.",

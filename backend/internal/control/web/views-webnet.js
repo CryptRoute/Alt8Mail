@@ -1,5 +1,5 @@
 /* Web Net: webmail and administration hostnames, edge policy and traffic. */
-import * as ui from './ui.js?v=3.13.5';
+import * as ui from './ui.js?v=3.13.6';
 
 const esc = ui.esc;
 
