@@ -1,5 +1,5 @@
 /* Webmail language availability and the system default locale. */
-import * as ui from './ui.js?v=3.12.3';
+import * as ui from './ui.js?v=3.13.5';
 
 const esc = ui.esc;
 
