@@ -218,13 +218,16 @@
     var preset = PRESETS[dashboard.preset];
     var customTab = dashboard.custom || dashboard.preset === "custom";
     var defaultLabel = dashboard.defaultTab === "auto"
-      ? "Auto · Pro until setup is complete, then Business"
+      ? "Default · Auto"
       : "Default · " + (PRESETS[dashboard.defaultTab] ? PRESETS[dashboard.defaultTab].tier + " " + PRESETS[dashboard.defaultTab].title : "My dashboard");
+    var defaultHint = dashboard.defaultTab === "auto"
+      ? "Auto · Pro until setup is complete, then Business"
+      : (preset ? preset.description : "Your saved widget layout.");
     return '<div class="dash-page">' + pageHead() +
       '<div class="dash-switcher"><div class="dash-tabs" role="tablist" aria-label="Dashboard presets">' +
       Object.keys(PRESETS).map(function (key) { return tabMarkup(key, PRESETS[key]); }).join("") +
       (customTab ? tabMarkup("custom", null) : "") +
-      '</div><div class="dash-switcher-meta"><span class="dash-switcher-note">' + escape(defaultLabel) + '</span><span class="dash-switcher-note is-sub">' + (preset ? preset.description : "Your saved widget layout.") + '</span></div></div>' +
+      '</div><span class="dash-switcher-hint">' + escape(preset ? preset.description : "Your saved widget layout.") + '</span><span class="dash-default" title="' + escape(defaultHint) + '">' + icon("info", "icon-sm") + escape(defaultLabel) + '</span></div>' +
       '<div class="dashboard-grid">' + ids.map(function (id) { return widgetMarkup(widgetById(id)); }).join("") + '</div></div>';
   }
 
