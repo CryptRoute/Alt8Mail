@@ -6579,7 +6579,7 @@ const MAIL_ACCOUNT_PROVIDERS = [
   }
 ];
 
-const MAIL_PROVIDER_ASSET_VERSION = "3.13.6";
+const MAIL_PROVIDER_ASSET_VERSION = "3.13.7";
 
 function normalizeMailProviderId(value) {
   const provider = String(value || "").toLowerCase().trim();
