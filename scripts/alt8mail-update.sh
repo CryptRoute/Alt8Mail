@@ -724,6 +724,15 @@ for attempt in $(seq 1 30); do
   sleep 2
 done
 if [[ "$ready" -ne 1 ]]; then
+  # Preserve the reason readiness failed in the update log before rolling
+  # back. Without this, a missing ReadWritePaths target only appears as a
+  # generic 60-second timeout.
+  for svc in $A8M_SERVICES; do
+    log "readiness: $svc is $(systemctl is-active "$svc" 2>/dev/null || echo unknown)"
+    journalctl -u "$svc" --no-pager -n 8 -o cat 2>/dev/null | while IFS= read -r line; do
+      log "  $svc: $line"
+    done
+  done
   rollback "readiness checks did not pass within 60 seconds"
 fi
 

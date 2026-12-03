@@ -42,6 +42,49 @@ func TestControlUnitCreatesStorageRootInsideSandbox(t *testing.T) {
 	}
 }
 
+func TestReportsSandboxIsSelfHealing(t *testing.T) {
+	for _, service := range []string{"a8m-server.service", "a8m-admin.service"} {
+		raw, err := os.ReadFile("../../../deploy/systemd/" + service)
+		if err != nil {
+			t.Skipf("systemd unit is outside the module test working directory: %v", err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "StateDirectory=a8m/reports") {
+			t.Fatalf("%s must let systemd create the reports directory", service)
+		}
+		if !strings.Contains(text, "StateDirectoryMode=0700") {
+			t.Fatalf("%s must keep the reports directory private", service)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "ReadWritePaths=") && strings.Contains(line, "/var/lib/a8m/reports") {
+				t.Fatalf("%s must not require an existing reports path in ReadWritePaths", service)
+			}
+		}
+	}
+}
+
+func TestUpdaterCreatesReportDirectoryBeforeRestart(t *testing.T) {
+	raw, err := os.ReadFile("../../../scripts/alt8mail-update.sh")
+	if err != nil {
+		t.Skipf("updater is outside the module test working directory: %v", err)
+	}
+	text := string(raw)
+	create := strings.Index(text, `install -d -m 0700 -o a8m -g a8m /var/lib/a8m/reports`)
+	restart := strings.Index(text, `systemctl restart "$svc"`)
+	if create < 0 {
+		t.Fatal("updater does not create the reports directory")
+	}
+	if restart < 0 {
+		t.Fatal("updater restart loop was not found")
+	}
+	if create > restart {
+		t.Fatal("updater creates the reports directory after restarting services")
+	}
+	if !strings.Contains(text, `readiness: $svc is`) {
+		t.Fatal("updater does not log service state before a readiness rollback")
+	}
+}
+
 func TestUpdaterCreatesStorageRootBeforeRestart(t *testing.T) {
 	raw, err := os.ReadFile("../../../scripts/alt8mail-update.sh")
 	if err != nil {

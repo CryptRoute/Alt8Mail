@@ -26,7 +26,11 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-ReadWritePaths=/opt/a8m/uploads /var/lib/a8m/reports
+# systemd creates this before the service starts, so an upgrade from a release
+# that did not ship the reports directory still starts cleanly.
+StateDirectory=a8m/reports
+StateDirectoryMode=0700
+ReadWritePaths=/opt/a8m/uploads
 CapabilityBoundingSet=
 AmbientCapabilities=
 
