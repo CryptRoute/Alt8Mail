@@ -1,5 +1,5 @@
 /* Browser push settings for webmail notifications. */
-import * as ui from './ui.js?v=3.13.8';
+import * as ui from './ui.js?v=3.13.9';
 
 const esc = ui.esc;
 

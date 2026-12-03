@@ -478,10 +478,48 @@ func (s *Server) installEnterpriseBundle(ctx context.Context, bundlePath, versio
 		}
 		return nil
 	}
-	return installEnterpriseRelease(ctx, s.cfg.EnterpriseInstallRoot, bundlePath, version)
+	return installEnterpriseRelease(ctx, s.cfg.EnterpriseInstallRoot, bundlePath, version, s.cfg.WebRoot)
 }
 
-func installEnterpriseRelease(ctx context.Context, root, bundlePath, version string) error {
+// switchEnterpriseWebRoot points nginx at the new release's public assets.
+// Community upgrades already do this in scripts/alt8mail-update.sh; the
+// enterprise install path moves the current symlink itself and previously
+// left /var/www/a8m pointing at the old SPA.
+func switchEnterpriseWebRoot(webRoot, releaseDir string) error {
+	webRoot = strings.TrimSpace(webRoot)
+	if webRoot == "" {
+		webRoot = "/var/www/a8m"
+	}
+	publicDir := filepath.Join(releaseDir, "public")
+	info, err := os.Stat(publicDir)
+	if err != nil {
+		return fmt.Errorf("release public directory is missing: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("release public path is not a directory: %s", publicDir)
+	}
+	if err := os.MkdirAll(filepath.Dir(webRoot), 0o755); err != nil {
+		return fmt.Errorf("create web root parent: %w", err)
+	}
+	tmpLink := webRoot + ".a8m-new"
+	_ = os.Remove(tmpLink)
+	if err := os.Symlink(publicDir, tmpLink); err != nil {
+		return fmt.Errorf("create web root link: %w", err)
+	}
+	// Replace a symlink atomically. Refuse to delete a real directory: an
+	// administrator may have switched the host to a copied static root.
+	if existing, err := os.Lstat(webRoot); err == nil && existing.Mode()&os.ModeSymlink == 0 {
+		_ = os.Remove(tmpLink)
+		return fmt.Errorf("web root %s is not a symlink; refusing to replace it", webRoot)
+	}
+	if err := os.Rename(tmpLink, webRoot); err != nil {
+		_ = os.Remove(tmpLink)
+		return fmt.Errorf("switch web root: %w", err)
+	}
+	return nil
+}
+
+func installEnterpriseRelease(ctx context.Context, root, bundlePath, version, webRoot string) error {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		root = "/opt/a8m"
@@ -546,6 +584,9 @@ func installEnterpriseRelease(ctx context.Context, root, bundlePath, version str
 		return err
 	}
 	if err := os.Rename(tmpLink, current); err != nil {
+		return err
+	}
+	if err := switchEnterpriseWebRoot(webRoot, newRelease); err != nil {
 		return err
 	}
 	// The systemd unit runs /opt/alt8mail/bin/alt8mail-control, not the

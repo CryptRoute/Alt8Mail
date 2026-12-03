@@ -364,6 +364,7 @@ func TestInstallEnterpriseReleaseOverlaysCurrentRelease(t *testing.T) {
 	if err := os.WriteFile(bundlePath, buildTestEnterpriseBundle(t, "9.9.9"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	webRoot := filepath.Join(t.TempDir(), "www")
 	previousRestart := enterpriseRestart
 	restarted := ""
 	enterpriseRestart = func(_ context.Context, version string) error {
@@ -371,12 +372,16 @@ func TestInstallEnterpriseReleaseOverlaysCurrentRelease(t *testing.T) {
 		return nil
 	}
 	defer func() { enterpriseRestart = previousRestart }()
-	if err := installEnterpriseRelease(context.Background(), root, bundlePath, "9.9.9"); err != nil {
+	if err := installEnterpriseRelease(context.Background(), root, bundlePath, "9.9.9", webRoot); err != nil {
 		t.Fatal(err)
 	}
 	target, err := os.Readlink(filepath.Join(root, "current"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	webTarget, err := os.Readlink(webRoot)
+	if err != nil || webTarget != filepath.Join(target, "public") {
+		t.Fatalf("web root -> %q err=%v, want %q", webTarget, err, filepath.Join(target, "public"))
 	}
 	if !strings.Contains(target, "9.9.9-enterprise-") {
 		t.Fatalf("current -> %q", target)
@@ -406,6 +411,26 @@ func TestInstallEnterpriseReleaseOverlaysCurrentRelease(t *testing.T) {
 	}
 }
 
+func TestSwitchEnterpriseWebRootRefusesDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("release symlink semantics are POSIX")
+	}
+	release := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(release, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	webRoot := filepath.Join(t.TempDir(), "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "copied-assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := switchEnterpriseWebRoot(webRoot, release); err == nil {
+		t.Fatal("expected a real directory web root to be refused")
+	}
+	if _, err := os.Stat(filepath.Join(webRoot, "copied-assets")); err != nil {
+		t.Fatalf("web root contents were removed: %v", err)
+	}
+}
+
 func buildTestEnterpriseBundle(t *testing.T, version string) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
@@ -419,6 +444,7 @@ func buildTestEnterpriseBundle(t *testing.T, version string) []byte {
 	add(base+"/bin/a8m-server", "server")
 	add(base+"/bin/a8m-admin-server", "admin")
 	add(base+"/bin/alt8mail-control", "control")
+	add(base+"/public/index.html", "new release")
 	add(base+"/VERSION", version)
 	_ = tw.Close()
 	_ = gz.Close()
