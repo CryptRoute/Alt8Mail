@@ -50,6 +50,26 @@ const DEMO_EMAIL = "avery.chen@a8m.example";
 const DEMO_PASSWORD = "a8m-demo";
 const DEMO_THREAD_ID = "N2Acmhe6TzJMY7c6L5yRfg";
 
+async function dragResizer(targetPage, selector, deltaX) {
+  const box = await targetPage.box(selector);
+  const x = box.x + box.width / 2;
+  const y = box.y + Math.min(360, box.height / 2);
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + deltaX, y, button: "left", buttons: 1 });
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + deltaX, y, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(450);
+}
+
+async function dragVerticalResizer(targetPage, selector, deltaY) {
+  const box = await targetPage.box(selector);
+  const x = box.x + Math.min(500, box.width / 2);
+  const y = box.y + box.height / 2;
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: y + deltaY, button: "left", buttons: 1 });
+  await targetPage.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: y + deltaY, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(450);
+}
+
 async function fillDemoLogin() {
   await page.setValue("#loginEmail", DEMO_EMAIL);
   await page.setValue("#loginPassword", DEMO_PASSWORD);
@@ -239,6 +259,8 @@ try {
   check(await page.eval("document.querySelector('.catchup-card')?.textContent.includes('conversations changed')"), "catch-up card reports changed conversations");
   check(await page.eval("Boolean(document.getElementById('catchUpBtn'))"), "inbox exposes a manual Catch me up action");
   await page.screenshot(path.join(artifacts, "01-inbox.png"));
+  equal(await page.eval("document.getElementById('workspaceEditionLabel')?.textContent"), "Email workspace", "community demo identifies the workspace as an email workspace");
+  equal(await page.eval("document.getElementById('workspaceEditionIcon')?.getAttribute('href')"), "#i-mail", "the community workspace uses the mail mark instead of the enterprise shield");
 
   console.log("\n[1b] Connected account entry points");
   check(await page.eval("!document.getElementById('accountMenu').hidden"), "folder pane shows the mailbox switcher");
@@ -746,6 +768,8 @@ try {
   await Promise.race([languageReload, sleep(20000)]);
   await page.waitFor(() => document.documentElement.lang === "fr-FR" && document.documentElement.dataset.appReady === "true" && !document.getElementById("app")?.hidden, 20000);
   check(await page.eval("document.querySelector('.rail-label[data-i18n=\"nav.mail\"]')?.textContent === 'Courrier'"), "French catalog translates the workspace navigation");
+  equal(await page.eval("document.getElementById('workspaceEditionLabel')?.textContent"), "Espace de messagerie", "French catalog translates the community workspace label");
+  check(await page.eval("document.querySelector('[data-reading-pane-choice=\"bottom\"]')?.textContent.includes('Bas')"), "French catalog translates the reading pane choices");
   languageReload = new Promise((resolve) => page.on("Page.loadEventFired", resolve));
   await page.setValue("#languageSelect", "en-GB");
   await Promise.race([languageReload, sleep(20000)]);
@@ -760,8 +784,236 @@ try {
   equal(prefs.timeZone, "Europe/Berlin", "time zone is persisted to the server");
   equal(prefs.timeFormat, "24h", "time format is persisted to the server");
   equal(prefs.language, "en-GB", "language is persisted to the server");
+  await page.eval("import('/src/core/state.js').then((m) => { m.state.license = { edition: 'enterprise', state: 'valid' }; })");
+  await page.setValue("#dateFormatSelect", "mdy");
+  await page.waitFor(() => document.getElementById("workspaceEditionLabel")?.textContent === "Enterprise workspace", 5000);
+  equal(await page.eval("document.getElementById('workspaceEditionIcon')?.getAttribute('href')"), "#i-shield-check", "an active enterprise license shows the Enterprise workspace label and shield");
+  await page.eval("import('/src/core/state.js').then((m) => { m.state.license = { edition: 'enterprise', state: 'expired' }; })");
+  await page.setValue("#dateFormatSelect", "auto");
+  await page.waitFor(() => document.getElementById("workspaceEditionLabel")?.textContent === "Email workspace", 5000);
+  equal(await page.eval("document.getElementById('workspaceEditionIcon')?.getAttribute('href')"), "#i-mail", "an expired enterprise license falls back to the Email workspace label");
+  await page.eval("import('/src/core/state.js').then((m) => { m.state.license = null; })");
   await page.screenshot(path.join(artifacts, "08c-regional.png"));
 
+  console.log("\n[8d] Reading pane layouts and DNS records dialog");
+  await page.click("[data-settings-tab='mail']");
+  await sleep(250);
+  check(await page.eval("document.querySelector('[data-reading-pane-choice=\"right\"]')?.classList.contains('is-active')"), "reading pane starts on the right-hand layout");
+  await page.click("[data-reading-pane-choice='bottom']");
+  await page.waitFor(() => document.getElementById("mailView").dataset.readingPane === "bottom", 5000);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.readingPane)"), "bottom", "bottom reading pane is persisted to the server");
+  await page.click("#settingsDone");
+  await page.waitFor(() => !document.getElementById("mailView").hidden, 5000);
+  await sleep(250);
+  const bottomLayout = await page.eval(`(() => {
+    const list = document.querySelector('.list-pane');
+    const readerPane = document.getElementById('reader');
+    const folders = document.querySelector('.folders');
+    const l = list.getBoundingClientRect();
+    const r = readerPane.getBoundingClientRect();
+    const f = folders.getBoundingClientRect();
+    return {
+      listDisplay: getComputedStyle(list).display,
+      readerDisplay: getComputedStyle(readerPane).display,
+      listBottom: l.bottom,
+      readerTop: r.top,
+      listHeight: l.height,
+      folderHeight: f.height
+    };
+  })()`);
+  check(bottomLayout.listDisplay !== "none" && bottomLayout.readerDisplay !== "none", "bottom layout shows the list and reading pane together");
+  check(bottomLayout.listBottom <= bottomLayout.readerTop + 2 && bottomLayout.readerTop - bottomLayout.listBottom < 20, "bottom layout stacks the reading pane directly under the list");
+  check(bottomLayout.folderHeight > bottomLayout.listHeight + 100, "bottom layout keeps the folder rail full height beside both panes");
+  await page.screenshot(path.join(artifacts, "08d-reading-pane-bottom.png"));
+  const bottomListHeightBefore = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().height");
+  const bottomReaderHeightBefore = await page.eval("document.getElementById('reader').getBoundingClientRect().height");
+  await dragVerticalResizer(page, "#bottomResizer", -70);
+  const bottomListHeightAfter = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().height");
+  const bottomReaderHeightAfter = await page.eval("document.getElementById('reader').getBoundingClientRect().height");
+  check(bottomListHeightAfter < bottomListHeightBefore - 20 && bottomReaderHeightAfter > bottomReaderHeightBefore + 20, "the horizontal divider resizes the Bottom layout");
+  await sleep(300);
+  const savedBottomSplit = await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.bottomPaneSplit)");
+  check(Number(savedBottomSplit) > 50, "the dragged Bottom split is saved to the user record");
+  check(Number(await page.eval("document.getElementById('bottomResizer').getAttribute('aria-valuenow')")) > 50, "the horizontal divider exposes its split to assistive technology");
+  await page.eval("document.getElementById('bottomResizer').focus()");
+  await page.pressKey("ArrowDown");
+  await sleep(450);
+  const keyboardBottomSplit = await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.bottomPaneSplit)");
+  check(Number(keyboardBottomSplit) < Number(savedBottomSplit), "arrow keys resize the Bottom split");
+  await page.eval("document.getElementById('bottomResizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+  await sleep(450);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.bottomPaneSplit)"), 50, "double-click resets the Bottom split to half");
+
+  await page.click("#settingsBtn");
+  await page.waitFor(() => !document.getElementById("settingsView").hidden, 5000);
+  await page.click("[data-settings-tab='mail']");
+  await sleep(250);
+  await page.click("[data-reading-pane-choice='fill']");
+  await page.waitFor(() => document.getElementById("mailView").dataset.readingPane === "fill", 5000);
+  await page.click("#settingsDone");
+  await page.waitFor(() => !document.getElementById("mailView").hidden, 5000);
+  await sleep(250);
+  if (await page.eval("document.body.classList.contains('reader-open')")) {
+    await page.click("#readerBack");
+    await page.waitFor(() => !document.body.classList.contains("reader-open"), 5000);
+  }
+  equal(await page.eval("getComputedStyle(document.querySelector('.list-pane')).display"), "flex", "fill layout gives the message list the whole inbox area");
+  equal(await page.eval("getComputedStyle(document.getElementById('reader')).display"), "none", "fill layout hides the reading pane until a message is opened");
+  await page.screenshot(path.join(artifacts, "08e-reading-pane-fill-list.png"));
+  check(await page.eval("!document.getElementById('fillHomeSwitch').hidden"), "Fill moves the Mail Home and Pulse controls into the command bar");
+  await page.click("[data-fill-home-tab='pulse']");
+  await page.waitFor(() => document.body.classList.contains("reader-open") && Boolean(document.querySelector(".reader-home .pulse-home")), 5000);
+  check(await page.eval("document.querySelector('.reader-home-tabs') === null"), "Fill removes the duplicate Mail Home/Pulse tabs from the reading area");
+  check(await page.eval("document.querySelector('[data-fill-home-tab=\"pulse\"]').classList.contains('is-active')"), "the command-bar Pulse control reflects the active view");
+  equal(await page.eval("getComputedStyle(document.querySelector('.list-pane')).display"), "none", "opening Pulse from Fill shows it in place of the list");
+  await page.screenshot(path.join(artifacts, "08f1-fill-pulse.png"));
+  await page.click("[data-fill-home-tab='home']");
+  await page.waitFor(() => Boolean(document.querySelector(".reader-home .mail-home")), 5000);
+  check(await page.eval("document.getElementById('fillHomeSwitch').textContent.includes('Mail Home')"), "the command-bar control keeps both Mail Home and Pulse available");
+  await page.screenshot(path.join(artifacts, "08f2-fill-mail-home.png"));
+  await page.click("[data-fill-home-close]");
+  await page.waitFor(() => !document.body.classList.contains("reader-open") && getComputedStyle(document.querySelector('.list-pane')).display === "flex", 5000);
+  check(await page.eval("!document.querySelector('#fillHomeSwitch .is-active')"), "Back from the Fill home page returns to the message list");
+  await page.click(".msg[data-thread-id]");
+  await page.waitFor(() => document.body.classList.contains("reader-open"), 5000);
+  equal(await page.eval("getComputedStyle(document.querySelector('.list-pane')).display"), "none", "opening a message replaces the fill list with the reading pane");
+  equal(await page.eval("getComputedStyle(document.getElementById('reader')).display"), "flex", "fill layout shows the reading pane in place");
+  await page.screenshot(path.join(artifacts, "08f-reading-pane-fill-reader.png"));
+  await page.click("#readerBack");
+  await page.waitFor(() => !document.body.classList.contains("reader-open"), 5000);
+  equal(await page.eval("getComputedStyle(document.querySelector('.list-pane')).display"), "flex", "fill layout returns to the list from the reading pane");
+
+  await page.click("#settingsBtn");
+  await page.waitFor(() => !document.getElementById("settingsView").hidden, 5000);
+  await page.click("[data-settings-tab='mail']");
+  await sleep(250);
+  await page.click("[data-reading-pane-choice='right']");
+  await page.waitFor(() => document.getElementById("mailView").dataset.readingPane === "right", 5000);
+  await page.click("#settingsDone");
+  await page.waitFor(() => !document.getElementById("mailView").hidden, 5000);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.readingPane)"), "right", "reading pane preference is restored to the right-hand layout");
+  check(await page.eval("getComputedStyle(document.querySelector('.list-pane')).display === 'flex' && getComputedStyle(document.getElementById('reader')).display === 'flex'"), "right layout restores the side-by-side panes");
+  check(await page.eval("document.getElementById('fillHomeSwitch').hidden"), "Right and Bottom keep the home controls inside the reading pane");
+
+  console.log("\n[8d1] Command-bar pane switch and resizable pane dividers");
+  await page.click("#readingPaneBtn");
+  await page.waitFor(() => !document.getElementById("readingPaneMenu").hidden, 4000);
+  equal(await page.eval("document.querySelectorAll('#readingPaneMenu [data-reading-pane-menu-choice]').length"), 3, "the command bar exposes all three reading-pane layouts");
+  await page.click("[data-reading-pane-menu-choice='bottom']");
+  await page.waitFor(() => document.getElementById("mailView").dataset.readingPane === "bottom" && document.getElementById("readingPaneMenu").hidden, 5000);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.readingPane)"), "bottom", "the command-bar layout switch persists to the server");
+  await page.click("#readingPaneBtn");
+  await page.waitFor(() => !document.getElementById("readingPaneMenu").hidden, 4000);
+  await page.click("[data-reading-pane-menu-choice='right']");
+  await page.waitFor(() => document.getElementById("mailView").dataset.readingPane === "right", 5000);
+  equal(await page.eval("document.querySelector('#readingPaneBtn use')?.getAttribute('href')"), "#i-pane-right", "the command-bar button reflects the active layout");
+  await page.waitFor(() => getComputedStyle(document.querySelector('.list-pane')).display === 'flex' && getComputedStyle(document.getElementById('reader')).display === 'flex', 5000);
+
+  const listWidthBefore = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().width");
+  await dragResizer(page, "#listResizer", 72);
+  const listWidthAfter = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().width");
+  check(listWidthAfter > listWidthBefore + 30, "the reading-pane divider drags the message list wider");
+  await sleep(300);
+  const savedListWidth = await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.readingPaneWidth)");
+  check(Number(savedListWidth) > 0 && Math.abs(Number(savedListWidth) - Math.round(listWidthAfter)) <= 4, "the dragged reading-pane width is saved to the user record");
+  check(Number(await page.eval("document.getElementById('listResizer').getAttribute('aria-valuenow')")) > 0, "the divider exposes its current width to assistive technology");
+  await page.eval("document.getElementById('listResizer').focus()");
+  const keyboardWidthBefore = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().width");
+  await page.pressKey("ArrowLeft");
+  await sleep(450);
+  const keyboardWidthAfter = await page.eval("document.querySelector('.list-pane').getBoundingClientRect().width");
+  check(keyboardWidthAfter < keyboardWidthBefore - 4, "arrow keys resize the focused divider");
+  await page.eval("document.getElementById('listResizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+  await sleep(450);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.readingPaneWidth)"), 0, "double-click resets the reading-pane width to automatic");
+
+  const folderWidthBefore = await page.eval("document.getElementById('folders').getBoundingClientRect().width");
+  await dragResizer(page, "#folderResizer", 32);
+  const folderWidthAfter = await page.eval("document.getElementById('folders').getBoundingClientRect().width");
+  check(folderWidthAfter > folderWidthBefore + 12, "the folder divider drags the folder pane wider");
+  await sleep(300);
+  const savedFolderWidth = await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.folderPaneWidth)");
+  check(Number(savedFolderWidth) > 0 && Math.abs(Number(savedFolderWidth) - Math.round(folderWidthAfter)) <= 4, "the dragged folder-pane width is saved to the user record");
+  await page.eval("document.getElementById('folderResizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+  await sleep(450);
+  equal(await page.eval("fetch('/api/preferences').then(r=>r.json()).then(d=>d.preferences.folderPaneWidth)"), 236, "double-click resets the folder-pane width");
+
+  await page.eval(`import('/src/core/dom.js').then((m) => m.openDomainBlockedDialog({
+    domain: 'acme.example',
+    missing: ['ownership', 'DKIM', 'DMARC'],
+    records: {
+      ownership: { name: '_a8m-verification.acme.example', type: 'TXT', value: 'a8m-verify=7c1f9e42f3b74a0d' },
+      mx: { name: 'acme.example', type: 'MX', value: '10 mail.alt8mail.example.' },
+      spf: { name: 'acme.example', type: 'TXT', value: 'v=spf1 mx -all' },
+      dkim: { name: 'a8m._domainkey.acme.example', type: 'TXT', value: 'v=DKIM1; k=rsa; p=' + 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt'.repeat(7) },
+      dmarc: { name: '_dmarc.acme.example', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.example' }
+    }
+  }))`);
+  await page.waitFor(() => !document.getElementById("domainBlockedOverlay").hidden, 5000);
+  equal(await page.eval("document.querySelectorAll('#domainBlockedRecords .domain-record-row').length"), 5, "DNS dialog lists every required record");
+  equal(await page.eval("document.querySelector('#domainBlockedRecords .domain-record-row .domain-record-purpose')?.textContent"), "Ownership", "DNS records lead with ownership and use a readable label");
+  equal(await page.eval("[...document.querySelectorAll('.domain-missing-chip')].map((node) => node.textContent).join(',')"), "Ownership,DKIM,DMARC", "DNS dialog surfaces missing records as chips");
+  await page.click("[data-domain-expand]");
+  check(await page.eval("Boolean(document.querySelector('.domain-record-row.is-expanded')) && document.querySelector('[data-domain-expand]').getAttribute('aria-expanded') === 'true'"), "long DNS values expand in place");
+  await page.screenshot(path.join(artifacts, "08g-domain-blocked-dialog.png"));
+  await page.click("#domainBlockedCloseX");
+  await page.waitFor(() => document.getElementById("domainBlockedOverlay").hidden, 3000);
+
+  console.log("\n[8e] Resend and enterprise recall");
+  await page.click("button[data-folder='sent']");
+  await page.waitFor(() => document.querySelectorAll(".msg[data-thread-id]").length > 0, 8000);
+  const resendId = await page.eval("document.querySelector('[data-thread-resend]')?.getAttribute('data-thread-resend') || ''");
+  check(Boolean(resendId), "Sent messages expose a Resend action");
+  await page.screenshot(path.join(artifacts, "08h-sent-message-actions.png"));
+  const resendInfo = await page.eval(`fetch('/api/messages?folder=sent').then(r=>r.json()).then(d => {
+    const message = d.messages.find((item) => item.id === ${JSON.stringify(resendId)});
+    return message ? { subject: message.subject || "", to: (message.to || []).map((person) => person.email || "").filter(Boolean), body: message.bodyText || "" } : null;
+  })`);
+  check(Boolean(resendInfo && resendInfo.to.length), "the Sent message has recipients for the resend prefill");
+  await page.eval("document.querySelectorAll('.compose:not([hidden]) [data-compose-action=\"minimize\"]').forEach((button) => button.click())");
+  await sleep(300);
+  await page.click(`[data-thread-resend="${resendId}"]`);
+  const resendSubject = JSON.stringify(resendInfo.subject);
+  await page.waitFor(`[...document.querySelectorAll('.compose:not([hidden])')].some((compose) => compose.querySelector('[data-compose-field="subject"]')?.value === ${resendSubject})`, 8000);
+  const prefill = await page.eval(`(() => {
+    const compose = [...document.querySelectorAll('.compose:not([hidden])')].find((item) => item.querySelector('[data-compose-field="subject"]')?.value === ${resendSubject});
+    if (!compose) return null;
+    return {
+      id: compose.getAttribute('data-compose-id'),
+      to: [...compose.querySelectorAll('[data-recipient-chips="to"] .recipient-chip')].map((chip) => chip.getAttribute("title") || "").join(" ") + " " + (compose.querySelector('[data-compose-field="to"]')?.value || ""),
+      body: compose.querySelector('[data-compose-editor]')?.innerText || compose.querySelector('[data-compose-field="body"]')?.value || ""
+    };
+  })()`);
+  check(prefill && prefill.to.includes(resendInfo.to[0]), "Resend opens compose with the original recipient");
+  check(prefill && (!resendInfo.body || prefill.body.includes(resendInfo.body.slice(0, 48))), "Resend opens compose with the original message body");
+  await page.screenshot(path.join(artifacts, "08i-resend-compose.png"));
+  await page.click(`[data-compose-id="${prefill.id}"] [data-compose-action='discard']`);
+  await sleep(500);
+
+  await page.eval("import('/src/core/state.js').then((m) => { m.state.license = { edition: 'enterprise', state: 'valid', features: ['mail_flow'] }; })");
+  await page.click("button[data-folder='sent']");
+  await sleep(350);
+  const recallId = await page.eval(`(async () => {
+    const data = await fetch('/api/messages?folder=sent').then((response) => response.json());
+    const internal = new Set(data.messages.filter((message) => [...(message.to || []), ...(message.cc || []), ...(message.bcc || [])].some((person) => String(person.email || '').toLowerCase().endsWith('@a8m.example'))).map((message) => message.id));
+    return [...document.querySelectorAll('[data-thread-recall]')].map((button) => button.getAttribute('data-thread-recall')).find((id) => internal.has(id)) || '';
+  })()`);
+  check(Boolean(recallId), "enterprise recall is exposed for internal sent mail");
+  await page.eval("window.__a8mAutoConfirm = false");
+  await page.click(`[data-thread-recall="${recallId}"]`);
+  await page.waitFor(() => !document.getElementById("confirmOverlay").hidden, 4000);
+  check(await page.eval("document.getElementById('confirmTitle').textContent.includes('Recall')"), "Recall asks for confirmation");
+  await page.screenshot(path.join(artifacts, "08j-recall-confirm.png"));
+  await page.click("#confirmAccept");
+  await page.waitFor(() => document.querySelector(".toast.is-visible .toast-text")?.textContent.includes("recalled"), 5000);
+  check(await page.eval("document.querySelector('.toast.is-visible .toast-text')?.textContent.includes('recalled')"), "Recall reports the recalled internal mailbox");
+  await page.eval("window.__a8mAutoConfirm = true");
+  await page.eval("import('/src/core/state.js').then((m) => { m.state.license = null; })");
+  await page.click("button[data-folder='inbox']");
+  await sleep(300);
+
+  await page.click("#settingsBtn");
+  await page.waitFor(() => !document.getElementById("settingsView").hidden, 5000);
   await page.click("[data-settings-tab='audit']");
   // The audit view fetches lazily after the tab becomes visible. Wait for the
   // events this section created instead of racing a fixed sleep.

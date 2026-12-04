@@ -398,20 +398,75 @@ export function settleConfirm(value) {
   resolve(value);
 }
 
+const DOMAIN_RECORD_ORDER = ["ownership", "mx", "spf", "dkim", "dmarc", "mtasts"];
+
+function domainRecordPurpose(key) {
+  const normalized = String(key || "").trim();
+  const lower = normalized.toLowerCase();
+  if (lower === "ownership") return t("domain.record.ownership");
+  if (lower === "mtasts") return "MTA-STS";
+  return normalized ? normalized.toUpperCase() : "";
+}
+
+function domainRecordMarkup(key, record) {
+  if (!record || typeof record !== "object") return "";
+  const name = String(record.name || "").trim();
+  if (!name) return "";
+  const value = String(record.value || "").trim();
+  const type = String(record.type || "TXT").trim().toUpperCase();
+  const longValue = value.length > 96;
+  const copyLabel = t("ui.thread-selection-actions.copy");
+  return `<article class="domain-record-row" data-domain-record="${esc(key)}">
+    <div class="domain-record-head">
+      <span class="domain-record-purpose">${esc(domainRecordPurpose(key))}</span>
+      <span class="domain-record-type">${esc(type)}</span>
+    </div>
+    <div class="domain-record-field">
+      <span class="domain-record-label">${esc(t("domain.record.host"))}</span>
+      <code class="domain-record-host">${esc(name)}</code>
+      <button class="domain-record-copy" type="button" data-domain-copy="host" aria-label="${esc(copyLabel)}" title="${esc(copyLabel)}"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+    </div>
+    <div class="domain-record-field">
+      <span class="domain-record-label">${esc(t("domain.record.value"))}</span>
+      <code class="domain-record-value${longValue ? " is-long" : ""}">${esc(value)}</code>
+      <button class="domain-record-copy" type="button" data-domain-copy="value" aria-label="${esc(copyLabel)}" title="${esc(copyLabel)}"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+    </div>
+    ${longValue ? `<button class="domain-record-expand" type="button" data-domain-expand aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>${esc(t("ui.mail-home-pulse-search-reports-sticky-no.expand"))}</span></button>` : ""}
+  </article>`;
+}
+
 export function openDomainBlockedDialog(details = {}) {
   const domain = details.domain || t("followup.your-sending-domain");
-  const missing = Array.isArray(details.missing) ? details.missing : [];
+  const missing = Array.isArray(details.missing) ? details.missing.filter(Boolean) : [];
   const message = document.getElementById("domainBlockedMessage");
   if (message) message.textContent = t("followup.domain-blocked", { domain, missing: missing.join(", ") || t("followup.dns-verification") });
-  const records = details.records && typeof details.records === "object" ? details.records : {};
-  const holder = document.getElementById("domainBlockedRecords");
-  if (holder) {
-    holder.innerHTML = Object.entries(records).map(([key, record]) => {
-      if (!record || !record.name) return "";
-      return `<div class="domain-record-row"><span class="domain-record-purpose">${esc(key)}</span><div><strong>${esc(record.type)}</strong><code>${esc(record.name)}</code><code>${esc(record.value || "")}</code></div></div>`;
-    }).join("") || `<div class="settings-note">${esc(details.ownership?.name || "_a8m-verification." + domain)} TXT ${esc(details.ownership?.value || "a8m-verify=<token>")}</div>`;
+  const missingHolder = document.getElementById("domainBlockedMissing");
+  if (missingHolder) {
+    missingHolder.innerHTML = missing.map((item) => `<span class="domain-missing-chip">${esc(domainRecordPurpose(item))}</span>`).join("");
+    missingHolder.hidden = missing.length === 0;
   }
+  const records = details.records && typeof details.records === "object" && !Array.isArray(details.records) ? details.records : {};
+  const entries = Object.entries(records)
+    .filter(([, record]) => record && typeof record === "object" && record.name)
+    .sort(([left], [right]) => {
+      const leftIndex = DOMAIN_RECORD_ORDER.indexOf(String(left).toLowerCase());
+      const rightIndex = DOMAIN_RECORD_ORDER.indexOf(String(right).toLowerCase());
+      return (leftIndex === -1 ? DOMAIN_RECORD_ORDER.length : leftIndex) - (rightIndex === -1 ? DOMAIN_RECORD_ORDER.length : rightIndex);
+    });
+  if (!entries.length) {
+    const ownership = details.ownership && typeof details.ownership === "object" ? details.ownership : {};
+    entries.push(["ownership", {
+      name: String(ownership.name || `_a8m-verification.${domain}`),
+      type: String(ownership.type || "TXT"),
+      value: String(ownership.value || "a8m-verify=<token>")
+    }]);
+  }
+  const holder = document.getElementById("domainBlockedRecords");
+  if (holder) holder.innerHTML = entries.map(([key, record]) => domainRecordMarkup(key, record)).join("");
+  const body = domainBlockedOverlay.querySelector(".domain-blocked-body");
+  if (body) body.scrollTop = 0;
   domainBlockedOverlay.hidden = false;
+  requestAnimationFrame(() => document.getElementById("domainBlockedCloseX")?.focus());
 }
 export const shareOverlay = document.getElementById("shareOverlay");
 export const recoveryOverlay = document.getElementById("recoveryOverlay");

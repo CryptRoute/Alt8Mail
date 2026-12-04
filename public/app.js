@@ -1,6 +1,6 @@
 import { MailIndex, buildThreads, configureSearchI18n, parseQuery, stripHtml } from "./search.mjs";
 import { initI18n, setLocale, t, tn, tp, applyStaticTranslations, populateLanguageSelect } from "./i18n.mjs";
-import { DEFAULT_PREFERENCES, REMINDER_STORAGE_KEY, prefs, state } from "./src/core/state.js";
+import { DEFAULT_PREFERENCES, REMINDER_STORAGE_KEY, hasEnterpriseWorkspaceLicense, prefs, state } from "./src/core/state.js";
 import { $, $$, avatar, avatarFailures, clone, displayNameFromEmail, esc, escapeRegExp, initialsFrom, localizedFolderLabel, normalizeEmail, personLabel, recipientLabel, uid } from "./src/core/helpers.js";
 import { addDaysToKey, currentLocale, currentTimeZone, dateKeyInZone, formatAuditWhen, formatBytes, formatClock, formatCountdown, formatDate, formatDateOnly, formatDateTimeFull, formatFullWhen, formatListWhen, formatRelativeTime, formatTimeZoneLabel, formatTimeZoneShort, keyToParts, parseDate, partsToKey, startOfDay, timeZoneOffsetMs, timeZoneParts, weekdayOfKey, zonedWallTimeToUtc } from "./src/core/format.js";
 import { DELEGATED_SESSION_KEY, DELEGATED_SESSION_HEADER, configureApi, delegatedRequestHeaders, ApiFailure, api } from "./src/core/api.js";
@@ -1866,6 +1866,9 @@ function syncPreferencesUi() {
   renderRegionalSettings();
   const zoneHint = document.getElementById("timeZoneHint");
   if (zoneHint) zoneHint.textContent = t("ui.server-backed-workspace-preferences.timestamps-use-zone", { zone: formatTimeZoneLabel() });
+  applyReadingPaneLayout();
+  applyPaneWidths();
+  applyBottomPaneSplit();
 }
 
 function renderRegionalSettings() {
@@ -3683,6 +3686,7 @@ function applyBootstrap(data, { restoreDrafts = false, quiet = false } = {}) {
   state.attachmentMaxBytes = data.attachmentMaxBytes || 25 * 1024 * 1024;
   state.composeAttachmentTotalBytes = data.composeAttachmentTotalBytes || 30 * 1024 * 1024;
   state.preferences = { ...DEFAULT_PREFERENCES, ...(data.user && data.user.preferences ? data.user.preferences : {}) };
+  state.license = data.license && typeof data.license === "object" ? data.license : null;
   state.security = data.user && data.user.security ? data.user.security : null;
   state.csrf = data.csrf || state.csrf;
   applyServerPreferences();
@@ -3781,9 +3785,365 @@ function applyBootstrap(data, { restoreDrafts = false, quiet = false } = {}) {
   updateDocumentTitle();
 }
 
+const READING_PANE_LAYOUTS = ["right", "bottom", "fill"];
+
+function readingPaneLayout() {
+  const value = state.preferences ? state.preferences.readingPane : "";
+  return READING_PANE_LAYOUTS.includes(value) ? value : "right";
+}
+
+function applyReadingPaneLayout() {
+  if (!mailView) return;
+  const layout = readingPaneLayout();
+  mailView.dataset.readingPane = layout;
+  $$("[data-reading-pane-choice]").forEach((choice) => {
+    const active = choice.getAttribute("data-reading-pane-choice") === layout;
+    choice.classList.toggle("is-active", active);
+    choice.setAttribute("aria-checked", active ? "true" : "false");
+    choice.tabIndex = active ? 0 : -1;
+  });
+  syncReadingPaneCommand(layout);
+  syncFillHomeSwitch(layout);
+  if (isMobile()) {
+    if (reader.classList.contains("is-empty")) document.body.classList.remove("reader-open");
+    return;
+  }
+  document.body.classList.remove("reader-open");
+  if (layout === "fill" && (state.selectedThreadId || state.fillHomeTab)) document.body.classList.add("reader-open");
+}
+
+function showReaderForSelection() {
+  if (isMobile() || readingPaneLayout() === "fill") document.body.classList.add("reader-open");
+}
+
+const FOLDER_PANE_MIN = 200;
+const FOLDER_PANE_MAX = 360;
+const FOLDER_PANE_DEFAULT = 236;
+const LIST_PANE_MIN = 280;
+const LIST_PANE_MAX = 800;
+const PANE_SAVE_DELAY = 220;
+const paneSaveTimers = new Map();
+
+function boundedPaneWidth(value, min, max) {
+  const number = Math.round(Number(value));
+  if (!Number.isFinite(number)) return min;
+  return Math.max(min, Math.min(max, number));
+}
+
+function savedFolderPaneWidth() {
+  const width = Number(state.preferences?.folderPaneWidth);
+  if (!Number.isFinite(width) || width <= 0) return FOLDER_PANE_DEFAULT;
+  return boundedPaneWidth(width, FOLDER_PANE_MIN, FOLDER_PANE_MAX);
+}
+
+function savedListPaneWidth() {
+  const width = Math.round(Number(state.preferences?.readingPaneWidth));
+  return Number.isFinite(width) && width > 0 ? boundedPaneWidth(width, LIST_PANE_MIN, LIST_PANE_MAX) : 0;
+}
+
+function savedBottomPaneSplit() {
+  const split = Math.round(Number(state.preferences?.bottomPaneSplit));
+  return Number.isFinite(split) ? Math.max(20, Math.min(80, split)) : 50;
+}
+
+function applyBottomPaneSplit() {
+  if (!mailView) return;
+  const split = savedBottomPaneSplit();
+  mailView.style.setProperty("--bottom-list-fr", `${100 - split}fr`);
+  mailView.style.setProperty("--bottom-reader-fr", `${split}fr`);
+  const resizer = document.getElementById("bottomResizer");
+  if (resizer) resizer.setAttribute("aria-valuenow", String(split));
+}
+
+function scheduleBottomSplitSave(split) {
+  clearTimeout(paneSaveTimers.get("height"));
+  paneSaveTimers.set("height", setTimeout(() => {
+    paneSaveTimers.delete("height");
+    patchPreferences({ bottomPaneSplit: split }, "");
+  }, PANE_SAVE_DELAY));
+}
+
+function paneMaxWidth(kind) {
+  if (!mailView) return kind === "folders" ? FOLDER_PANE_MAX : LIST_PANE_MAX;
+  const viewport = mailView.clientWidth;
+  const listPane = mailView.querySelector(".list-pane");
+  const foldersPane = document.getElementById("folders");
+  const readerMinimum = 320;
+  if (kind === "folders") {
+    if (isDrawer()) return FOLDER_PANE_MAX;
+    const listWidth = listPane ? Math.round(listPane.getBoundingClientRect().width) : 400;
+    return Math.max(FOLDER_PANE_MIN, Math.min(FOLDER_PANE_MAX, viewport - listWidth - readerMinimum));
+  }
+  const folderWidth = isDrawer() ? 0 : (foldersPane ? Math.round(foldersPane.getBoundingClientRect().width) : FOLDER_PANE_DEFAULT);
+  return Math.max(LIST_PANE_MIN, Math.min(LIST_PANE_MAX, viewport - folderWidth - readerMinimum));
+}
+
+function applyPaneWidths() {
+  if (!mailView) return;
+  const folderWidth = savedFolderPaneWidth();
+  const listWidth = savedListPaneWidth();
+  mailView.style.setProperty("--folder-pane-width", `${folderWidth}px`);
+  if (listWidth > 0) {
+    const maximum = mailView.clientWidth > 0 ? paneMaxWidth("list") : listWidth;
+    mailView.style.setProperty("--list-pane-width", `${Math.min(listWidth, maximum)}px`);
+  } else {
+    mailView.style.removeProperty("--list-pane-width");
+  }
+  const foldersPane = document.getElementById("folders");
+  const listPane = mailView.querySelector(".list-pane");
+  const folderResizer = document.getElementById("folderResizer");
+  const listResizer = document.getElementById("listResizer");
+  if (folderResizer) {
+    folderResizer.setAttribute("aria-valuemax", String(paneMaxWidth("folders")));
+    folderResizer.setAttribute("aria-valuenow", String(Math.round(foldersPane?.getBoundingClientRect().width || folderWidth)));
+  }
+  if (listResizer) {
+    listResizer.setAttribute("aria-valuemax", String(paneMaxWidth("list")));
+    listResizer.setAttribute("aria-valuenow", String(Math.round(listPane?.getBoundingClientRect().width || listWidth || paneMaxWidth("list"))));
+  }
+}
+
+function syncReadingPaneCommand(layout) {
+  const key = layout === "bottom" ? "settings.readingPaneBottom" : layout === "fill" ? "settings.readingPaneFill" : "settings.readingPaneRight";
+  const icon = document.getElementById("readingPaneBtnIcon");
+  if (icon) icon.setAttribute("href", `#i-pane-${layout}`);
+  const button = document.getElementById("readingPaneBtn");
+  if (button) {
+    const label = `${t("settings.readingPane")}: ${t(key)}`;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+  }
+  $$("[data-reading-pane-menu-choice]").forEach((choice) => {
+    const active = choice.getAttribute("data-reading-pane-menu-choice") === layout;
+    choice.setAttribute("aria-checked", active ? "true" : "false");
+    choice.classList.toggle("is-active", active);
+  });
+}
+
+function syncFillHomeSwitch(layout = readingPaneLayout()) {
+  const switcher = document.getElementById("fillHomeSwitch");
+  if (!switcher) return;
+  switcher.hidden = layout !== "fill";
+  $$("[data-fill-home-tab]", switcher).forEach((button) => {
+    const active = Boolean(state.fillHomeTab) && button.getAttribute("data-fill-home-tab") === state.fillHomeTab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function openFillHomeTab(tab) {
+  if (!["home", "pulse"].includes(tab) || readingPaneLayout() !== "fill") return;
+  state.homeTab = tab;
+  state.fillHomeTab = tab;
+  state.selectedThreadId = null;
+  state.expandedThreadId = null;
+  state.expanded = new Set();
+  state.selectedIds.clear();
+  if (readerScroll) readerScroll.scrollTop = 0;
+  persistHomeTabsState();
+  renderList();
+  renderReader();
+  syncSelectionUi();
+  applyReadingPaneLayout();
+  writeAppHash({ replace: true });
+  updateDocumentTitle();
+}
+
+function closeFillHomeTab() {
+  if (!state.fillHomeTab) return;
+  state.fillHomeTab = "";
+  document.body.classList.remove("reader-open");
+  renderList();
+  renderReader();
+  syncSelectionUi();
+  applyReadingPaneLayout();
+  writeAppHash({ replace: true });
+  updateDocumentTitle();
+}
+
+function schedulePaneWidthSave(kind, width) {
+  const key = kind === "folders" ? "folderPaneWidth" : "readingPaneWidth";
+  clearTimeout(paneSaveTimers.get(kind));
+  paneSaveTimers.set(kind, setTimeout(() => {
+    paneSaveTimers.delete(kind);
+    patchPreferences({ [key]: width }, "");
+  }, PANE_SAVE_DELAY));
+}
+
+function bindPaneResizers() {
+  const folderResizer = document.getElementById("folderResizer");
+  const listResizer = document.getElementById("listResizer");
+  if (folderResizer) bindPaneResizer(folderResizer, "folders");
+  if (listResizer) bindPaneResizer(listResizer, "list");
+  bindBottomPaneResizer();
+}
+
+function bindBottomPaneResizer() {
+  const handle = document.getElementById("bottomResizer");
+  if (!handle || !mailView) return;
+  const listPane = () => mailView.querySelector(".list-pane");
+  const readerPane = () => document.getElementById("reader");
+  const setLiveSplit = (split) => {
+    const next = Math.max(20, Math.min(80, Math.round(split)));
+    mailView.style.setProperty("--bottom-list-fr", `${100 - next}fr`);
+    mailView.style.setProperty("--bottom-reader-fr", `${next}fr`);
+    handle.setAttribute("aria-valuenow", String(next));
+    return next;
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !listPane() || !readerPane()) return;
+    event.preventDefault();
+    handle.focus();
+    const startY = event.clientY;
+    const startSplit = Number(handle.getAttribute("aria-valuenow")) || savedBottomPaneSplit();
+    const splitHeight = Math.max(1, listPane().getBoundingClientRect().height + readerPane().getBoundingClientRect().height);
+    let lastSplit = startSplit;
+    let moved = false;
+    document.body.classList.add("is-resizing-pane-height");
+    handle.classList.add("is-dragging");
+    const move = (moveEvent) => {
+      const delta = ((moveEvent.clientY - startY) / splitHeight) * 100;
+      if (Math.abs(delta) < 0.2) return;
+      moved = true;
+      lastSplit = setLiveSplit(startSplit - delta);
+    };
+    const finish = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+      document.removeEventListener("pointercancel", cancel);
+      document.body.classList.remove("is-resizing-pane-height");
+      handle.classList.remove("is-dragging");
+      if (moved) scheduleBottomSplitSave(lastSplit);
+      else applyBottomPaneSplit();
+    };
+    const cancel = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+      document.removeEventListener("pointercancel", cancel);
+      document.body.classList.remove("is-resizing-pane-height");
+      handle.classList.remove("is-dragging");
+      applyBottomPaneSplit();
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", finish);
+    document.addEventListener("pointercancel", cancel);
+  });
+  handle.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    setLiveSplit(50);
+    patchPreferences({ bottomPaneSplit: 50 }, "");
+  });
+  handle.addEventListener("keydown", (event) => {
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    let split = Number(handle.getAttribute("aria-valuenow")) || savedBottomPaneSplit();
+    if (event.key === "Home") split = 20;
+    else if (event.key === "End") split = 80;
+    else split += event.key === "ArrowUp" ? 4 : -4;
+    const next = setLiveSplit(split);
+    scheduleBottomSplitSave(next);
+  });
+}
+
+function bindPaneResizer(handle, kind) {
+  const pane = () => kind === "folders" ? document.getElementById("folders") : mailView.querySelector(".list-pane");
+  const min = () => kind === "folders" ? FOLDER_PANE_MIN : LIST_PANE_MIN;
+  const key = kind === "folders" ? "folderPaneWidth" : "readingPaneWidth";
+  const setLiveWidth = (width) => {
+    const next = Math.max(min(), Math.min(paneMaxWidth(kind), Math.round(width)));
+    mailView.style.setProperty(kind === "folders" ? "--folder-pane-width" : "--list-pane-width", `${next}px`);
+    handle.setAttribute("aria-valuenow", String(next));
+    return next;
+  };
+  const currentWidth = () => Math.round(pane()?.getBoundingClientRect().width || min());
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !pane()) return;
+    event.preventDefault();
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+    const startX = event.clientX;
+    const startWidth = currentWidth();
+    let moved = false;
+    document.body.classList.add("is-resizing-panes");
+    handle.classList.add("is-dragging");
+    const move = (moveEvent) => {
+      if (moveEvent.clientX === startX) return;
+      moved = true;
+      const delta = rtl ? startX - moveEvent.clientX : moveEvent.clientX - startX;
+      setLiveWidth(startWidth + delta);
+    };
+    const finish = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+      document.removeEventListener("pointercancel", cancel);
+      document.body.classList.remove("is-resizing-panes");
+      handle.classList.remove("is-dragging");
+      if (moved) schedulePaneWidthSave(kind, currentWidth());
+      else applyPaneWidths();
+    };
+    const cancel = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+      document.removeEventListener("pointercancel", cancel);
+      document.body.classList.remove("is-resizing-panes");
+      handle.classList.remove("is-dragging");
+      applyPaneWidths();
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", finish);
+    document.addEventListener("pointercancel", cancel);
+  });
+
+  handle.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    const width = kind === "folders" ? FOLDER_PANE_DEFAULT : 0;
+    if (kind === "folders") mailView.style.setProperty("--folder-pane-width", `${FOLDER_PANE_DEFAULT}px`);
+    else mailView.style.removeProperty("--list-pane-width");
+    patchPreferences({ [key]: width }, "");
+  });
+
+  handle.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+    const max = paneMaxWidth(kind);
+    let width = currentWidth();
+    if (event.key === "Home") width = min();
+    else if (event.key === "End") width = max;
+    else {
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      width += direction * (rtl ? -1 : 1) * 16;
+    }
+    const next = setLiveWidth(width);
+    schedulePaneWidthSave(kind, next);
+  });
+}
+
+function enterpriseWorkspaceLicensed() {
+  return hasEnterpriseWorkspaceLicense(state.license);
+}
+
+function applyWorkspaceEditionLabel() {
+  const licensed = enterpriseWorkspaceLicensed();
+  const label = document.getElementById("workspaceEditionLabel");
+  if (label) {
+    const key = licensed ? "shell.enterpriseWorkspace" : "shell.emailWorkspace";
+    label.setAttribute("data-i18n", key);
+    label.textContent = t(key);
+  }
+  const icon = document.getElementById("workspaceEditionIcon");
+  if (icon) icon.setAttribute("href", licensed ? "#i-shield-check" : "#i-mail");
+  const edition = document.getElementById("workspaceEdition");
+  if (edition) edition.classList.toggle("is-licensed", licensed);
+}
+
 function applyPreferenceChrome() {
   const zoneHint = document.getElementById("timeZoneHint");
   if (zoneHint) zoneHint.textContent = t("settings.timeZoneHint", { zone: formatTimeZoneLabel() });
+  applyReadingPaneLayout();
+  applyPaneWidths();
+  applyBottomPaneSplit();
+  applyWorkspaceEditionLabel();
 }
 
 function startMailMonitor() {
@@ -5581,6 +5941,8 @@ function threadScopeMessages(thread) {
   return thread.messages.filter((message) => set.has(message.id));
 }
 
+const RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 function recallText(key, vars = {}) {
   const value = t(`mail.recall.${key}`, vars);
   if (value !== `mail.recall.${key}`) return value;
@@ -5591,14 +5953,103 @@ function recallText(key, vars = {}) {
     requested: "Recall requested",
     partial: "Recall partially completed",
     external: "Recall is only available for messages sent within your organization.",
+    externalSkipped: "External recipients skipped: {count}",
+    enterpriseOnly: "Message recall is available only in Alt8Mail Enterprise.",
+    noLocalRecipients: "This message has no internal recipients to recall.",
+    expired: "This message is older than the organization's recall window.",
+    disabled: "Message recall is disabled for this organization.",
     toast: "{count} mailbox recalled",
     toastPlural: "{count} mailboxes recalled"
   }[key] || key;
   return String(fallback).replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) => Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match);
 }
 
+function sentMessageAge(message) {
+  const sentAt = Date.parse(message?.date || "");
+  return Number.isFinite(sentAt) ? Date.now() - sentAt : Number.POSITIVE_INFINITY;
+}
+
+function resendableSentMessage(message) {
+  if (!message || message.folder !== "sent" || message.draft) return false;
+  if (sentMessageAge(message) > RESEND_WINDOW_MS) return false;
+  if (message.crypto?.encrypted && !message.bodyText && !message.bodyHtml) return false;
+  return true;
+}
+
+function recallAvailable() {
+  if (!enterpriseWorkspaceLicensed()) return false;
+  const features = Array.isArray(state.license?.features) ? state.license.features : [];
+  if (features.length && !features.includes("mail_flow") && !features.includes("all")) return false;
+  return state.tenantPolicy?.mailFlow?.messageRecall !== false;
+}
+
+function recallEligible(message) {
+  if (!message || message.folder !== "sent" || message.accountId || !recallAvailable()) return false;
+  const maxAge = Number(state.tenantPolicy?.mailFlow?.recallMaxAgeSeconds || 0);
+  if (maxAge > 0) {
+    const age = sentMessageAge(message);
+    if (!Number.isFinite(age) || age > maxAge * 1000) return false;
+  }
+  return true;
+}
+
+function latestSentMessage(thread, predicate) {
+  return (thread?.messages || [])
+    .filter((message) => message.folder === "sent" && predicate(message))
+    .sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0))[0] || null;
+}
+
+function threadResendTarget(thread) {
+  return latestSentMessage(thread, resendableSentMessage);
+}
+
+function threadRecallTarget(thread) {
+  return latestSentMessage(thread, recallEligible);
+}
+
+async function resendSentMessage(message) {
+  if (!message) return;
+  if (!resendableSentMessage(message)) {
+    showToast(t("mail.resend.expired"), "error");
+    return;
+  }
+  try {
+    const data = await api(`/api/messages/${encodeURIComponent(message.id)}/resend`, { method: "POST", body: {} });
+    const prefill = data.message || {};
+    openCompose({
+      toText: prefill.toText || "",
+      ccText: prefill.ccText || "",
+      bccText: prefill.bccText || "",
+      subject: prefill.subject || "",
+      bodyText: prefill.bodyText || "",
+      bodyHtml: prefill.bodyHtml || "",
+      htmlMode: Boolean(prefill.bodyHtml),
+      fromEmail: prefill.fromEmail || "",
+      priority: prefill.priority,
+      classification: prefill.classification,
+      receipt: prefill.receipt,
+      delivery: prefill.delivery,
+      attachments: Array.isArray(prefill.attachments) ? prefill.attachments : [],
+      noSignature: true,
+      windowMode: "floating"
+    }, { mode: "floating" });
+  } catch (error) {
+    const key = {
+      RESEND_EXPIRED: "mail.resend.expired",
+      RESEND_ENCRYPTED: "mail.resend.encrypted",
+      RESEND_UNAVAILABLE: "mail.resend.unavailable"
+    }[error.code];
+    if (key) showToast(t(key), "error");
+    else showError(error);
+  }
+}
+
 async function recallSentMessage(message) {
   if (!message) return;
+  if (!recallEligible(message)) {
+    showToast(recallAvailable() ? recallText("expired") : recallText("enterpriseOnly"), "error");
+    return;
+  }
   const confirmed = await appConfirm({
     title: recallText("title"),
     message: recallText("body"),
@@ -5608,12 +6059,25 @@ async function recallSentMessage(message) {
   if (!confirmed) return;
   try {
     const result = await api(`/api/messages/${encodeURIComponent(message.id)}/recall`, { method: "POST", body: {} });
-    const count = (result.recipients || []).filter((entry) => entry.outcome === "removed" || entry.outcome === "hidden").length;
-    showToast(result.status === "complete" ? recallText("requested") : recallText("partial"), "success");
-    if (count > 0) showToast(recallText(count === 1 ? "toast" : "toastPlural", { count }), "success");
+    const recipients = result.recipients || [];
+    const removed = recipients.filter((entry) => entry.outcome === "removed" || entry.outcome === "hidden").length;
+    const external = recipients.filter((entry) => entry.outcome === "external").length;
+    let text = result.status === "complete" ? recallText("requested") : recallText("partial");
+    if (removed > 0) text = recallText(removed === 1 ? "toast" : "toastPlural", { count: removed });
+    else if (external > 0) text = recallText("noLocalRecipients");
+    if (external > 0) text += ` · ${recallText("externalSkipped", { count: external })}`;
+    showToast(text, "success");
   } catch (error) {
-    const messageText = String(error.message || "");
-    showToast(messageText.includes("within your organization") ? recallText("external") : (error.message || recallText("partial")), "error");
+    const key = {
+      RECALL_ENTERPRISE_ONLY: "mail.recall.enterpriseOnly",
+      RECALL_DISABLED: "mail.recall.disabled",
+      RECALL_EXPIRED: "mail.recall.expired",
+      RECALL_EXTERNAL: "mail.recall.external",
+      RECALL_NO_RECIPIENTS: "mail.recall.noLocalRecipients",
+      RECALL_NO_LOCAL_RECIPIENTS: "mail.recall.noLocalRecipients"
+    }[error.code];
+    if (key) showToast(t(key), "error");
+    else showError(error);
   }
 }
 
@@ -6579,7 +7043,7 @@ const MAIL_ACCOUNT_PROVIDERS = [
   }
 ];
 
-const MAIL_PROVIDER_ASSET_VERSION = "3.13.9";
+const MAIL_PROVIDER_ASSET_VERSION = "3.13.10";
 
 function normalizeMailProviderId(value) {
   const provider = String(value || "").toLowerCase().trim();
@@ -7538,6 +8002,8 @@ function threadRowMarkup(thread) {
   const encrypted = rep.crypto?.encrypted === true;
   const unread = thread.unreadCount > 0;
   const safeId = esc(thread.id);
+  const sentResend = state.folder === "sent" ? threadResendTarget(thread) : null;
+  const sentRecall = state.folder === "sent" ? threadRecallTarget(thread) : null;
   const threadCount = thread.count > 1 ? `<span class="msg-thread-count" title="${esc(tn("mail.list.messagesInConversation", thread.count, { count: thread.count }))}">${thread.count}</span>` : "";
   return `<div class="msg${unread ? " is-unread" : ""}${selected ? " is-selected" : ""}${checked ? " is-checked" : ""}${rep.draft ? " is-draft" : ""}${thread.pinned ? " is-pinned" : ""}${thread.snoozeReturned ? " is-snooze-returned" : ""}" data-thread-id="${safeId}" role="option" aria-selected="${selected ? "true" : "false"}" tabindex="0" draggable="true">
         <label class="row-check" title="${esc(t("mail.list.selectConversation"))}">
@@ -7558,6 +8024,8 @@ function threadRowMarkup(thread) {
             ${threadActivityMarkup(thread)}
             ${threadSearchToken(thread)}
             ${threadQuickActionsMarkup(thread, unread)}
+            ${sentResend ? `<button class="star-btn msg-sent-action" data-thread-resend="${esc(sentResend.id)}" type="button" aria-label="${esc(t("mail.resend.button"))}" title="${esc(t("mail.resend.tooltip"))}"><svg class="icon" aria-hidden="true"><use href="#i-resend"/></svg></button>` : ""}
+            ${sentRecall ? `<button class="star-btn msg-sent-action is-recall" data-thread-recall="${esc(sentRecall.id)}" type="button" aria-label="${esc(recallText("confirm"))}" title="${esc(recallText("confirm"))}"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg></button>` : ""}
             <button class="star-btn pin-btn${thread.pinned ? " is-pinned" : ""}" data-thread-pin="${safeId}" type="button" aria-label="${esc(thread.pinned ? t("mail.list.unpinConversation") : t("mail.list.pinConversation"))}" aria-pressed="${thread.pinned ? "true" : "false"}" title="${esc(thread.pinned ? t("mail.list.unpinConversation") : t("mail.list.pinConversation"))}">
               <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>
             </button>
@@ -8357,7 +8825,8 @@ function threadMessageMarkup(message, expanded) {
         <button type="button" data-reply-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>${esc(t("mail.reader.reply"))}</button>
         <button type="button" data-forward-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg>${esc(t("mail.reader.forward"))}</button>
         <button type="button" data-details="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>${esc(t("mail.reader.details"))}</button>
-        ${message.folder === "sent" ? `<button type="button" data-recall-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>${esc(recallText("confirm"))}</button>` : ""}
+        ${resendableSentMessage(message) ? `<button type="button" data-resend-message="${esc(message.id)}" title="${esc(t("mail.resend.tooltip"))}"><svg class="icon" aria-hidden="true"><use href="#i-resend"/></svg>${esc(t("mail.resend.button"))}</button>` : ""}
+        ${recallEligible(message) ? `<button type="button" data-recall-message="${esc(message.id)}"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg>${esc(recallText("confirm"))}</button>` : ""}
         <span class="thread-message-spacer"></span>
         ${unread ? `<span class="thread-unread-badge">${esc(t("mail.reader.unread"))}</span>` : ""}
       </div>
@@ -8542,9 +9011,11 @@ function setHomeTab(tab, { query } = {}) {
   if (tab === "search" && query !== undefined) state.homeSearchQuery = String(query || "").trim().slice(0, 500);
   if (tab === "search" && !state.homeSearchQuery) return;
   state.homeTab = tab;
+  if (state.fillHomeTab) state.fillHomeTab = tab;
   persistHomeTabsState();
   if (readerScroll) readerScroll.scrollTop = 0;
   if (state.task === "mail" && loginScreen.hidden && !state.selectedThreadId) renderReader();
+  syncFillHomeSwitch();
   updateDocumentTitle();
 }
 
@@ -8552,9 +9023,11 @@ function closeHomeSearchTab() {
   state.homeSearchQuery = "";
   state.homeSearchData = null;
   if (state.homeTab === "search") state.homeTab = "pulse";
+  if (state.fillHomeTab) state.fillHomeTab = state.homeTab;
   persistHomeTabsState();
   if (readerScroll) readerScroll.scrollTop = 0;
   renderReader();
+  syncFillHomeSwitch();
 }
 
 function openHomeSearch(query) {
@@ -9020,8 +9493,12 @@ function renderHomeWorkspace() {
     { id: "pulse", labelKey: "mail.home.tab.pulse", icon: "i-sparkles" }
   ];
   if (state.homeSearchQuery) tabs.push({ id: "search", labelKey: "mail.home.tab.search", icon: "i-search", closable: true });
+  const fillHome = readingPaneLayout() === "fill";
+  const homeNavigation = fillHome
+    ? `<button class="reader-home-back" type="button" data-fill-home-close aria-label="${esc(t("ui.index.attr.back-to-messages"))}" title="${esc(t("ui.index.attr.back-to-messages"))}"><svg class="icon" aria-hidden="true"><use href="#i-arrow-left"/></svg><span data-i18n="ui.index.attr.back-to-messages">Back to messages</span></button>`
+    : `<div class="reader-home-tabs" role="tablist" aria-label="${esc(t("mail.home.tabsAria"))}">${tabs.map((item) => `<button class="reader-home-tab${tab === item.id ? " is-active" : ""}${item.closable ? " is-closable" : ""}" type="button" role="tab" aria-selected="${tab === item.id ? "true" : "false"}" data-home-tab="${item.id}"><svg class="icon" aria-hidden="true"><use href="#${item.icon}"/></svg><span>${esc(t(item.labelKey))}</span>${item.closable ? `<span class="reader-home-tab-close" data-home-search-close role="button" aria-label="${esc(t("mail.home.closeSearch"))}">×</span>` : ""}</button>`).join("")}</div>`;
   readerContent.innerHTML = `<div class="reader-home" data-home-shell>
-    <div class="reader-home-bar"><div class="reader-home-tabs" role="tablist" aria-label="${esc(t("mail.home.tabsAria"))}">${tabs.map((item) => `<button class="reader-home-tab${tab === item.id ? " is-active" : ""}${item.closable ? " is-closable" : ""}" type="button" role="tab" aria-selected="${tab === item.id ? "true" : "false"}" data-home-tab="${item.id}"><svg class="icon" aria-hidden="true"><use href="#${item.icon}"/></svg><span>${esc(t(item.labelKey))}</span>${item.closable ? `<span class="reader-home-tab-close" data-home-search-close role="button" aria-label="${esc(t("mail.home.closeSearch"))}">×</span>` : ""}</button>`).join("")}</div><span class="reader-home-private"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>${esc(t("mail.home.private"))}</span></div>
+    <div class="reader-home-bar">${homeNavigation}<span class="reader-home-private"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>${esc(t("mail.home.private"))}</span></div>
     <div class="reader-home-body">${tab === "pulse" ? pulseHomeMarkup() : tab === "search" ? homeSearchReportMarkup() : mailHomeMarkup()}</div>
   </div>`;
   bindHomeWorkspace();
@@ -9030,6 +9507,7 @@ function renderHomeWorkspace() {
 }
 
 function bindHomeWorkspace() {
+  $("[data-fill-home-close]", readerContent)?.addEventListener("click", closeFillHomeTab);
   $$('[data-home-tab]', readerContent).forEach((button) => button.addEventListener("click", (event) => {
     if (event.target.closest("[data-home-search-close]")) { event.preventDefault(); event.stopPropagation(); closeHomeSearchTab(); return; }
     setHomeTab(button.getAttribute("data-home-tab"));
@@ -10015,6 +10493,8 @@ function renderReader({ preserveScroll = false } = {}) {
     return;
   }
 
+  state.fillHomeTab = "";
+  syncFillHomeSwitch();
   reader.classList.remove("is-empty");
   if (state.expandedThreadId !== thread.id) {
     state.expandedThreadId = thread.id;
@@ -11043,6 +11523,7 @@ function extendSelectionTo(threadId) {
 function selectThread(threadId, options = {}) {
   const thread = threadById(threadId);
   if (!thread) return;
+  state.fillHomeTab = "";
   // In individual view the selected row is a message, even when a caller
   // starts from a thread ID (deep link, notification or shared URL).
   if (inboxViewIndividual() && thread.id && thread.id !== threadId) threadId = thread.id;
@@ -11086,7 +11567,7 @@ function selectThread(threadId, options = {}) {
   renderReader();
   syncSelectionUi();
   writeAppHash({ replace: true });
-  if (isMobile()) document.body.classList.add("reader-open");
+  showReaderForSelection();
   const row = messageList.querySelector(`[data-thread-id="${CSS.escape(threadId)}"]`);
   if (row) row.scrollIntoView({ block: "nearest" });
 }
@@ -12400,6 +12881,8 @@ function messageMenuMarkup() {
     ${menuButton("reply", "i-reply", t("mail.reader.reply"))}
     ${menuButton("replyAll", "i-reply-all", t("shell.replyAll"), replyAllAvailable(thread) ? "" : "disabled")}
     ${menuButton("forward", "i-forward", t("mail.reader.forward"))}
+    ${resendableSentMessage(message) ? menuButton("resend", "i-resend", t("mail.resend.button")) : ""}
+    ${recallEligible(message) ? menuButton("recall", "i-reset", recallText("confirm")) : ""}
     ${messageMenuDivider()}
     ${menuButton("delete", "i-trash", t("mail.list.quick.delete"), "", "is-danger")}
     ${menuButton("archive", "i-archive", t("mail.list.quick.archive"))}
@@ -12745,11 +13228,13 @@ async function messageMenuCommand(command, button) {
   if (command === "reply") { replyToMessage(target || replyTarget(thread)); return; }
   if (command === "replyAll") { replyToMessage(target || replyTarget(thread), true); return; }
   if (command === "forward") { forwardMessage(target || replyTarget(thread)); return; }
+  if (command === "resend") { await resendSentMessage(target); return; }
+  if (command === "recall") { await recallSentMessage(target); return; }
   if (command === "view") {
     state.selectedThreadId = thread.id;
     state.expandedThreadId = thread.id;
     if (target) state.expanded = new Set([target.id]);
-    document.body.classList.add("reader-open");
+    showReaderForSelection();
     renderList();
     renderReader();
     syncSelectionUi();
@@ -13022,9 +13507,11 @@ function closeReaderPane() {
   state.selectedThreadId = null;
   state.expandedThreadId = null;
   state.expanded = new Set();
+  state.fillHomeTab = "";
   document.body.classList.remove("reader-open");
   renderList();
   renderReader();
+  applyReadingPaneLayout();
   writeAppHash({ replace: true });
 }
 
@@ -13981,7 +14468,7 @@ function openCompose(prefill = {}, options = {}) {
   const composeAccountId = composeAccountIdFor(fromEmail);
   const htmlMode = data.htmlMode != null ? !!data.htmlMode : state.preferences.composeMode !== "plain";
   const context = (data.kind === "reply" || data.kind === "replyAll") ? "reply" : data.kind === "forward" ? "forward" : "new";
-  const signatureItem = options.restoring ? null : defaultSignatureForCompose(context, fromEmail);
+  const signatureItem = options.restoring || data.noSignature ? null : defaultSignatureForCompose(context, fromEmail);
   const signatureText = signatureItem ? signaturePlainValue(signatureItem) : "";
   const signatureHTML = signatureItem ? signatureRichValue(signatureItem) : "";
   const rawBodyText = data.bodyText != null && data.bodyText !== "" ? data.bodyText : "";
@@ -18272,7 +18759,7 @@ function openTaskFromEmail(threadId, accountId = "") {
   renderList();
   renderReader();
   syncSelectionUi();
-  if (isMobile()) document.body.classList.add("reader-open");
+  showReaderForSelection();
 }
 
 /* ============================================================
@@ -24775,7 +25262,7 @@ function setTask(task) {
     syncThemeUI();
     showSettingsTab(state.settingsTab);
   }
-  if (task === "mail") { renderFolders(); renderList(); renderReader(); }
+  if (task === "mail") { renderFolders(); renderList(); renderReader(); applyReadingPaneLayout(); applyPaneWidths(); applyBottomPaneSplit(); }
   syncNav();
   syncSearchContext();
   syncStatusRange();
@@ -24848,6 +25335,7 @@ function setFolder(folder) {
   state.selectedIds.clear();
   state.selectedThreadId = null;
   state.expandedThreadId = null;
+  state.fillHomeTab = "";
   searchInput.value = "";
   updateSearchClear();
   document.body.classList.remove("reader-open");
@@ -24857,6 +25345,7 @@ function setFolder(folder) {
   syncChips();
   syncSearchContext();
   syncStatusContext();
+  syncFillHomeSwitch();
   closeDrawer();
   writeAppHash({ replace: true });
   const key = mailPageKey(folder, "all");
@@ -28480,7 +28969,7 @@ function selectDeepLinkedThread(requestedThread) {
   renderList();
   renderReader();
   syncSelectionUi();
-  if (isMobile()) document.body.classList.add("reader-open");
+  showReaderForSelection();
   updateDocumentTitle();
   return true;
 }
@@ -29661,7 +30150,7 @@ function bindEvents() {
     }
     const row = target.closest(".msg[data-thread-id]");
     if (row) {
-      if (target.closest(".msg-quick")) return;
+      if (target.closest(".msg-quick") || target.closest(".msg-sent-action")) return;
       if (event.metaKey || event.ctrlKey) { toggleThreadSelection(row.getAttribute("data-thread-id")); return; }
       if (event.shiftKey) { extendSelectionTo(row.getAttribute("data-thread-id")); return; }
       selectThread(row.getAttribute("data-thread-id"));
@@ -29684,6 +30173,8 @@ function bindEvents() {
     if (replyMessage) { event.preventDefault(); replyToMessage(messageById(replyMessage.getAttribute("data-reply-message"))); return; }
     const forwardMessageButton = target.closest("[data-forward-message]");
     if (forwardMessageButton) { event.preventDefault(); forwardMessage(messageById(forwardMessageButton.getAttribute("data-forward-message"))); return; }
+    const resendButton = target.closest("[data-resend-message]");
+    if (resendButton) { event.preventDefault(); resendSentMessage(messageById(resendButton.getAttribute("data-resend-message"))); return; }
     const recallButton = target.closest("[data-recall-message]");
     if (recallButton) { event.preventDefault(); recallSentMessage(messageById(recallButton.getAttribute("data-recall-message"))); return; }
     const replyThread = target.closest("[data-reply-thread]");
@@ -29993,12 +30484,15 @@ function bindEvents() {
       state.selectedIds.clear();
       state.expandedThreadId = null;
       state.selectedThreadId = null;
+      state.fillHomeTab = "";
+      document.body.classList.remove("reader-open");
       state.searchResults = [];
       state.searchParsed = state.query ? parseQuery(state.query) : null;
       state.searchErrors = [];
       renderList();
       renderReader();
       syncSelectionUi();
+      syncFillHomeSwitch();
       scheduleServerSearch();
       openSearchHints();
     }
@@ -30091,6 +30585,20 @@ function bindEvents() {
       return;
     }
     closeMessageMenu();
+    const sentResend = event.target.closest("[data-thread-resend]");
+    if (sentResend) {
+      event.preventDefault();
+      event.stopPropagation();
+      resendSentMessage(messageById(sentResend.getAttribute("data-thread-resend")));
+      return;
+    }
+    const sentRecall = event.target.closest("[data-thread-recall]");
+    if (sentRecall) {
+      event.preventDefault();
+      event.stopPropagation();
+      recallSentMessage(messageById(sentRecall.getAttribute("data-thread-recall")));
+      return;
+    }
     const quick = event.target.closest("[data-thread-quick]");
     if (quick) {
       event.preventDefault();
@@ -30302,6 +30810,7 @@ function bindEvents() {
   });
   document.getElementById("readerBack").addEventListener("click", () => {
     if (document.body.classList.contains("popout")) { window.close(); return; }
+    if (!isMobile() && readingPaneLayout() === "fill") { closeReaderPane(); return; }
     document.body.classList.remove("reader-open");
   });
   document.getElementById("readerLightBtn")?.addEventListener("click", () => {
@@ -30625,8 +31134,122 @@ function bindEvents() {
   document.getElementById("confirmAccept")?.addEventListener("click", () => settleConfirm(true));
   document.getElementById("confirmCancel")?.addEventListener("click", () => settleConfirm(false));
   confirmOverlay?.addEventListener("click", (event) => { if (event.target === confirmOverlay) settleConfirm(false); });
-  document.getElementById("domainBlockedClose")?.addEventListener("click", () => { domainBlockedOverlay.hidden = true; });
-  domainBlockedOverlay?.addEventListener("click", (event) => { if (event.target === domainBlockedOverlay) domainBlockedOverlay.hidden = true; });
+  const closeDomainBlocked = () => { if (domainBlockedOverlay) domainBlockedOverlay.hidden = true; };
+  document.getElementById("domainBlockedClose")?.addEventListener("click", closeDomainBlocked);
+  document.getElementById("domainBlockedCloseX")?.addEventListener("click", closeDomainBlocked);
+  document.getElementById("domainBlockedCopyAll")?.addEventListener("click", async () => {
+    const holder = document.getElementById("domainBlockedRecords");
+    const records = holder ? $$(".domain-record-row", holder).map((card) => {
+      const name = $(".domain-record-host", card)?.textContent?.trim() || "";
+      const type = $(".domain-record-type", card)?.textContent?.trim() || "";
+      const value = $(".domain-record-value", card)?.textContent?.trim() || "";
+      return [name, type, value].filter(Boolean).join("\t");
+    }).filter(Boolean) : [];
+    if (!records.length) return;
+    const copied = await copyTextToClipboard(records.join("\n"));
+    showToast(copied ? t("ui.helpers.copied") : t("common.error"));
+  });
+  domainBlockedOverlay?.addEventListener("click", async (event) => {
+    if (event.target === domainBlockedOverlay) { closeDomainBlocked(); return; }
+    const expand = event.target.closest("[data-domain-expand]");
+    if (expand) {
+      const card = expand.closest(".domain-record-row");
+      if (!card) return;
+      const expanded = card.classList.toggle("is-expanded");
+      expand.setAttribute("aria-expanded", expanded ? "true" : "false");
+      const label = expand.querySelector("span");
+      if (label) label.textContent = expanded ? t("ui.mail-home-pulse-search-reports-sticky-no.collapse") : t("ui.mail-home-pulse-search-reports-sticky-no.expand");
+      const icon = expand.querySelector("use");
+      if (icon) icon.setAttribute("href", expanded ? "#i-collapse" : "#i-expand");
+      return;
+    }
+    const copy = event.target.closest("[data-domain-copy]");
+    if (!copy) return;
+    const card = copy.closest(".domain-record-row");
+    const field = copy.getAttribute("data-domain-copy");
+    const value = card?.querySelector(field === "host" ? ".domain-record-host" : ".domain-record-value")?.textContent?.trim() || "";
+    if (!value) return;
+    const copied = await copyTextToClipboard(value);
+    showToast(copied ? t("ui.helpers.copied") : t("common.error"));
+  });
+  const readingPaneChoices = $$("[data-reading-pane-choice]");
+  readingPaneChoices.forEach((choice, index) => {
+    choice.addEventListener("click", () => {
+      const value = choice.getAttribute("data-reading-pane-choice");
+      if (!READING_PANE_LAYOUTS.includes(value) || value === readingPaneLayout()) return;
+      patchPreferences({ readingPane: value });
+    });
+    choice.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      let next = null;
+      if (event.key === "Home") next = readingPaneChoices[0];
+      else if (event.key === "End") next = readingPaneChoices[readingPaneChoices.length - 1];
+      else {
+        const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+        next = readingPaneChoices[(index + delta + readingPaneChoices.length) % readingPaneChoices.length];
+      }
+      if (!next) return;
+      next.focus();
+      next.click();
+    });
+  });
+  bindPaneResizers();
+  const readingPaneBtn = document.getElementById("readingPaneBtn");
+  const readingPaneMenu = document.getElementById("readingPaneMenu");
+  const closeReadingPaneMenu = (restoreFocus = false) => {
+    if (!readingPaneMenu || readingPaneMenu.hidden) return;
+    readingPaneMenu.hidden = true;
+    readingPaneBtn?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) readingPaneBtn?.focus();
+  };
+  const openReadingPaneMenu = () => {
+    if (!readingPaneMenu || !readingPaneBtn) return;
+    readingPaneMenu.hidden = false;
+    readingPaneBtn.setAttribute("aria-expanded", "true");
+    const active = readingPaneMenu.querySelector(`[data-reading-pane-menu-choice="${readingPaneLayout()}"]`);
+    (active || readingPaneMenu.querySelector("[data-reading-pane-menu-choice]"))?.focus();
+  };
+  readingPaneBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (readingPaneMenu?.hidden) openReadingPaneMenu();
+    else closeReadingPaneMenu();
+  });
+  readingPaneMenu?.addEventListener("click", (event) => {
+    const choice = event.target.closest("[data-reading-pane-menu-choice]");
+    if (!choice) return;
+    const value = choice.getAttribute("data-reading-pane-menu-choice");
+    closeReadingPaneMenu(true);
+    if (READING_PANE_LAYOUTS.includes(value) && value !== readingPaneLayout()) patchPreferences({ readingPane: value });
+  });
+  readingPaneMenu?.addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const items = $$("[data-reading-pane-menu-choice]", readingPaneMenu);
+    const current = Math.max(0, items.indexOf(document.activeElement));
+    let nextIndex = 0;
+    if (event.key === "End") nextIndex = items.length - 1;
+    else if (event.key === "ArrowDown") nextIndex = (current + 1) % items.length;
+    else if (event.key === "ArrowUp") nextIndex = (current - 1 + items.length) % items.length;
+    items[nextIndex]?.focus();
+  });
+  document.addEventListener("click", (event) => {
+    if (!readingPaneMenu || readingPaneMenu.hidden) return;
+    if (readingPaneMenu.contains(event.target) || readingPaneBtn?.contains(event.target)) return;
+    closeReadingPaneMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !readingPaneMenu || readingPaneMenu.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeReadingPaneMenu(true);
+  }, true);
+  document.getElementById("fillHomeSwitch")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-fill-home-tab]");
+    if (!button) return;
+    event.preventDefault();
+    openFillHomeTab(button.getAttribute("data-fill-home-tab"));
+  });
   storageCredentialsOverlay?.addEventListener("click", (event) => { if (event.target === storageCredentialsOverlay) closeStorageCredentials(); });
   document.getElementById("manageStorageCredentialsBtn")?.addEventListener("click", () => openStorageCredentials());
   document.getElementById("settingsManageStorageBtn")?.addEventListener("click", () => openStorageCredentials());
@@ -31464,6 +32087,9 @@ function bindEvents() {
     }
     updateComposeDock();
     layoutComposeSessions();
+    applyReadingPaneLayout();
+    applyPaneWidths();
+    applyBottomPaneSplit();
   });
 
   window.addEventListener("online", () => { setOffline(false); flushOfflineSends().catch(() => {}); flushOfflineMailActions().catch(() => {}); flushOfflineTasks().catch(() => {}); });
@@ -31588,7 +32214,11 @@ function bindEvents() {
       if (visibleDraft) { minimizeComposeSession(visibleDraft.id); return; }
       if (document.body.classList.contains("search-open")) { closeMobileSearch(); return; }
       if (document.body.classList.contains("drawer-open")) { closeDrawer(); return; }
-      if (document.body.classList.contains("reader-open")) { document.body.classList.remove("reader-open"); return; }
+      if (document.body.classList.contains("reader-open")) {
+        if (!isMobile() && readingPaneLayout() === "fill") closeReaderPane();
+        else document.body.classList.remove("reader-open");
+        return;
+      }
       if (document.body.classList.contains("person-open")) { document.body.classList.remove("person-open"); return; }
       if (state.query) { clearSearch(); return; }
       return;

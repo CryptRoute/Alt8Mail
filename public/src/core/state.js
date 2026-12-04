@@ -22,6 +22,10 @@ export const DEFAULT_PREFERENCES = {
   density: "comfortable",
   markReadOnOpen: true,
   inboxView: "grouped",
+  readingPane: "right",
+  readingPaneWidth: 0,
+  bottomPaneSplit: 50,
+  folderPaneWidth: 236,
   cabinetView: "list",
   defaultPriority: "normal",
   defaultReceipt: false,
@@ -35,6 +39,13 @@ export const DEFAULT_PREFERENCES = {
   composePosition: "center",
   quickActions: ["archive", "markRead", "delete"]
 };
+
+export function hasEnterpriseWorkspaceLicense(license) {
+  if (!license || typeof license !== "object") return false;
+  const edition = String(license.edition || "").toLowerCase();
+  const status = String(license.state || "").toLowerCase();
+  return edition === "enterprise" && (status === "valid" || status === "grace");
+}
 
 export const prefs = {
   get(key) {
@@ -134,6 +145,7 @@ export const state = {
   yearReview: null,
   yearReviewYear: null,
   homeTab: "home",
+  fillHomeTab: "",
   homeTabsRestored: false,
   homeSearchQuery: "",
   homeSearchData: null,
@@ -193,6 +205,7 @@ export const state = {
   outbound: null,
   pendingSends: [],
   preferences: { ...DEFAULT_PREFERENCES },
+  license: null,
   security: null,
   encryption: null,
   encryptionLoaded: false,

@@ -1162,7 +1162,15 @@ body.popout .compose-dock { display: none !important; }
 body.popout .app { display: block; height: 100dvh; background: var(--bg); }
 body.popout .workspace { display: block; height: 100%; }
 body.popout .main-area { height: 100%; overflow: hidden; }
-body.popout .mail-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
+body.popout .mail-view,
+body.popout .mail-view[data-reading-pane] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "reader";
+  height: 100%;
+}
+body.popout .mail-view[data-reading-pane] .reader,
 body.popout .reader { display: flex; height: 100%; background: var(--surface); }
 body.popout .reader-toolbar { display: flex; background: var(--surface-2); }
 body.popout .reader-back { display: grid !important; }

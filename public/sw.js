@@ -1,20 +1,20 @@
 /* Alt8Mail — offline app shell.
    API calls are always network-only; mailbox data is never cached here. */
-const VERSION = "3.13.9";
+const VERSION = "3.13.10";
 // Cache generation is bumped independently of the product version so a UI
 // deployment cannot be masked by an already-installed app shell.
-const CACHE = `a8m-shell-${VERSION}-20261203`;
+const CACHE = `a8m-shell-${VERSION}-20261204`;
 const SHELL = [
   "/",
-  "/styles.css?v=3.13.9",
-  "/features.css?v=3.13.9",
-  "/workspace.css?v=3.13.9",
-  "/cabinet-calendar.css?v=3.13.9",
-  "/features-0.7.css?v=3.13.9",
-  "/onboarding.css?v=3.13.9",
-  "/email-ui.css?v=3.13.9",
-  "/selects.css?v=3.13.9",
-  "/rtl.css?v=3.13.9",
+  "/styles.css?v=3.13.10",
+  "/features.css?v=3.13.10",
+  "/workspace.css?v=3.13.10",
+  "/cabinet-calendar.css?v=3.13.10",
+  "/features-0.7.css?v=3.13.10",
+  "/onboarding.css?v=3.13.10",
+  "/email-ui.css?v=3.13.10",
+  "/selects.css?v=3.13.10",
+  "/rtl.css?v=3.13.10",
   "/vendor/qrcode.min.js",
   "/vendor/en_US.aff",
   "/vendor/en_US.dic",
@@ -22,9 +22,9 @@ const SHELL = [
   "/vendor/franc-min.mjs",
   "/spellcheck-worker.js",
   "/src/mail/spellcheck.js",
-  "/app.js?v=3.13.9",
-  "/boot-guard.js?v=3.13.9",
-  "/sw-update.js?v=3.13.9",
+  "/app.js?v=3.13.10",
+  "/boot-guard.js?v=3.13.10",
+  "/sw-update.js?v=3.13.10",
   "/search.mjs",
   "/i18n.mjs",
   "/src/core/state.js",

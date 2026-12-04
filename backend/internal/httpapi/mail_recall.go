@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CryptRoute/Alt8Mail/backend/internal/licensing"
 	"github.com/emersion/go-imap"
 )
 
@@ -22,13 +23,17 @@ type recallRecipientResult struct {
 }
 
 // recallMessage implements cloud recall for messages sent to mailboxes inside
-// the same organization. A message is eligible only when every recipient is a
-// local, active mailbox in the sender's tenant; external recipients are
-// rejected rather than partially recalled.
+// the same organization. It is an Enterprise feature. Internal recipients are
+// recalled; external recipients are reported and skipped rather than partially
+// deleted outside the tenant.
 func (s *Server) recallMessage(w http.ResponseWriter, r *http.Request) {
 	sess := s.requireSessionFromContext(r)
 	if sess.IsDelegated && !sess.DelegatedCanSend {
 		writeError(w, http.StatusForbidden, "DELEGATED_RECALL", "This delegated session cannot recall messages")
+		return
+	}
+	if !s.enterpriseEntitled(licensing.FeatureMailFlow) {
+		writeError(w, http.StatusForbidden, "RECALL_ENTERPRISE_ONLY", "Message recall is available only to Alt8Mail Enterprise organizations")
 		return
 	}
 	settings := s.mailFlowSettingsFor(r.Context(), sess.User.TenantID)
@@ -63,10 +68,16 @@ func (s *Server) recallMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "RECALL_NO_MESSAGE_ID", "This message has no stable Message-ID to recall")
 		return
 	}
+	from, _ := message["from"].(map[string]any)
+	senderEmail := normalizeEmailValue(stateString(from, "email"))
+	if senderEmail == "" {
+		writeError(w, http.StatusUnprocessableEntity, "RECALL_NO_SENDER", "This message has no sender address to verify")
+		return
+	}
 	recipients := recipientEmails(map[string]any{"to": message["to"], "cc": message["cc"], "bcc": message["bcc"]})
 	recipients = uniqueRecallEmails(recipients)
 	if len(recipients) == 0 {
-		writeError(w, http.StatusUnprocessableEntity, "RECALL_NO_RECIPIENTS", "This message has no local recipients to recall")
+		writeError(w, http.StatusUnprocessableEntity, "RECALL_NO_RECIPIENTS", "This message has no recipients to recall")
 		return
 	}
 	type target struct {
@@ -74,17 +85,23 @@ func (s *Server) recallMessage(w http.ResponseWriter, r *http.Request) {
 		user  userRecord
 	}
 	targets := make([]target, 0, len(recipients))
+	results := make([]recallRecipientResult, 0, len(recipients))
 	for _, email := range recipients {
 		user, err := s.recallRecipientUser(r.Context(), sess.User.TenantID, email)
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "RECALL_EXTERNAL", "Recall is available only for messages sent within your organization; "+email+" is external")
-			return
+			results = append(results, recallRecipientResult{
+				Email: email, Outcome: "external", Detail: "External recipients cannot be recalled",
+			})
+			continue
 		}
 		targets = append(targets, target{email: email, user: user})
 	}
-	results := make([]recallRecipientResult, 0, len(targets))
+	if len(targets) == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "RECALL_NO_LOCAL_RECIPIENTS", "This message has no internal recipients to recall")
+		return
+	}
 	for _, target := range targets {
-		result := s.recallFromMailbox(target.email, messageID, settings.RecallAllowRead)
+		result := s.recallFromMailbox(target.email, messageID, senderEmail, settings.RecallAllowRead)
 		results = append(results, result)
 		if settings.RecallAlerts && result.Outcome != "not_found" && result.Outcome != "read_protected" &&
 			(settings.RecallAlertScope == "all" || result.WasRead) {
@@ -92,11 +109,13 @@ func (s *Server) recallMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status := "complete"
+	recalledCount := 0
 	for _, result := range results {
-		if result.Outcome != "removed" && result.Outcome != "hidden" {
-			status = "partial"
-			break
+		if result.Outcome == "removed" || result.Outcome == "hidden" {
+			recalledCount++
+			continue
 		}
+		status = "partial"
 	}
 	payload, _ := json.Marshal(results)
 	_, _ = s.store.DB.Exec(r.Context(), `
@@ -105,7 +124,7 @@ func (s *Server) recallMessage(w http.ResponseWriter, r *http.Request) {
 	`, sess.User.TenantID, sess.User.ID, stateString(message, "id"), messageID,
 		stateString(message, "subject"), status, payload)
 	s.insertAudit(sess.User, "mail.recall", stateString(message, "subject"),
-		"Recalled "+messageID+" for "+strconv.Itoa(len(results))+" recipient(s)", "", "")
+		"Recalled "+messageID+" for "+strconv.Itoa(recalledCount)+" recipient(s)", "", "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": status, "recipients": results})
 }
 
@@ -145,7 +164,7 @@ func (s *Server) recallRecipientUser(ctx context.Context, tenantID, email string
 	return user, errors.New("recipient is not a local mailbox")
 }
 
-func (s *Server) recallFromMailbox(email, messageID string, allowRead bool) recallRecipientResult {
+func (s *Server) recallFromMailbox(email, messageID, senderEmail string, allowRead bool) recallRecipientResult {
 	result := recallRecipientResult{Email: email, Outcome: "not_found"}
 	conn, err := s.dialLocalTarget(email)
 	if err != nil {
@@ -173,14 +192,22 @@ func (s *Server) recallFromMailbox(email, messageID string, allowRead bool) reca
 		seqSet := new(imap.SeqSet)
 		seqSet.AddNum(uids...)
 		flagsCh := make(chan *imap.Message, len(uids))
-		if err := conn.UidFetch(seqSet, []imap.FetchItem{imap.FetchFlags}, flagsCh); err != nil {
+		if err := conn.UidFetch(seqSet, []imap.FetchItem{imap.FetchFlags, imap.FetchEnvelope}, flagsCh); err != nil {
 			continue
 		}
 		seen := false
+		matched := false
 		for message := range flagsCh {
-			if message != nil && imapFlagPresent(message.Flags, imap.SeenFlag) {
+			if message == nil || !recallEnvelopeFromMatches(message.Envelope, senderEmail) {
+				continue
+			}
+			matched = true
+			if imapFlagPresent(message.Flags, imap.SeenFlag) {
 				seen = true
 			}
+		}
+		if !matched {
+			continue
 		}
 		result.Folder = mailbox.Name
 		result.WasRead = seen
@@ -213,6 +240,21 @@ func (s *Server) recallFromMailbox(email, messageID string, allowRead bool) reca
 		result.Detail = truncate(err.Error(), 200)
 	}
 	return result
+}
+
+func recallEnvelopeFromMatches(envelope *imap.Envelope, senderEmail string) bool {
+	if envelope == nil || strings.TrimSpace(senderEmail) == "" {
+		return false
+	}
+	for _, address := range envelope.From {
+		if address == nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(address.Address()), senderEmail) {
+			return true
+		}
+	}
+	return false
 }
 
 func imapFlagPresent(flags []string, wanted string) bool {

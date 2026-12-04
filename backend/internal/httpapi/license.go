@@ -674,6 +674,15 @@ func (s *Server) entitled(feature string) bool {
 	return s.license.HasFeature(feature)
 }
 
+// enterpriseEntitled keeps Enterprise-only surfaces unavailable to Community
+// and Business licenses even when a feature key is otherwise present.
+func (s *Server) enterpriseEntitled(feature string) bool {
+	if s.license == nil || !strings.EqualFold(strings.TrimSpace(s.license.Edition), "enterprise") {
+		return false
+	}
+	return s.entitled(feature)
+}
+
 func (s *Server) getEntitlements(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.licenseSnapshot(r.Context()))
 }

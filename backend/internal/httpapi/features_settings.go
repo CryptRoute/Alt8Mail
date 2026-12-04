@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -12,6 +13,24 @@ import (
 )
 
 var workTimePattern = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
+
+func integerPreference(value any) (int, bool) {
+	switch number := value.(type) {
+	case float64:
+		if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) ||
+			number < math.MinInt32 || number > math.MaxInt32 {
+			return 0, false
+		}
+		return int(number), true
+	case int:
+		return number, true
+	case int64:
+		return int(number), true
+	default:
+		return 0, false
+	}
+}
+
 var preferenceLanguages = map[string]bool{
 	"en-US": true, "en-GB": true, "ar": true, "de-DE": true, "fr-FR": true, "es-ES": true,
 	"pt-BR": true, "nl-NL": true, "it-IT": true, "bg": true, "cs": true, "da": true,
@@ -321,6 +340,34 @@ func (s *Server) patchPreferencesState(w http.ResponseWriter, r *http.Request) {
 				return fail(http.StatusBadRequest, "PREFERENCES", "Inbox view must be grouped or individual")
 			}
 			assign("inboxView", view)
+		}
+		if value, ok := patch["readingPane"]; ok {
+			pane := fmt.Sprint(value)
+			if pane != "right" && pane != "bottom" && pane != "fill" {
+				return fail(http.StatusBadRequest, "PREFERENCES", "Reading pane must be right, bottom or fill")
+			}
+			assign("readingPane", pane)
+		}
+		if value, ok := patch["folderPaneWidth"]; ok {
+			width, valid := integerPreference(value)
+			if !valid || width < 200 || width > 360 {
+				return fail(http.StatusBadRequest, "PREFERENCES", "Folder pane width must be between 200 and 360 pixels")
+			}
+			assign("folderPaneWidth", width)
+		}
+		if value, ok := patch["readingPaneWidth"]; ok {
+			width, valid := integerPreference(value)
+			if !valid || (width != 0 && (width < 280 || width > 800)) {
+				return fail(http.StatusBadRequest, "PREFERENCES", "Reading pane width must be auto or between 280 and 800 pixels")
+			}
+			assign("readingPaneWidth", width)
+		}
+		if value, ok := patch["bottomPaneSplit"]; ok {
+			split, valid := integerPreference(value)
+			if !valid || split < 20 || split > 80 {
+				return fail(http.StatusBadRequest, "PREFERENCES", "Bottom reading pane split must be between 20 and 80 percent")
+			}
+			assign("bottomPaneSplit", split)
 		}
 		if value, ok := patch["cabinetView"]; ok {
 			view := fmt.Sprint(value)

@@ -1079,6 +1079,9 @@
 .reader-home { min-height: calc(100vh - 130px); display: flex; flex-direction: column; }
 .reader-home-bar { display: flex; align-items: center; gap: 10px; margin: -8px 0 18px; padding: 0 0 10px; border-bottom: 1px solid var(--border); }
 .reader-home-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.reader-home-back { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font: inherit; font-size: .72rem; font-weight: 650; cursor: pointer; }
+.reader-home-back:hover { background: var(--surface-3); color: var(--text); }
+.reader-home-back .icon { width: 15px; height: 15px; }
 .reader-home-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--text-3); font: inherit; font-size: .72rem; font-weight: 650; cursor: pointer; }
 .reader-home-tab .icon { width: 15px; height: 15px; }
 .reader-home-tab:hover { background: var(--surface-2); color: var(--text); }

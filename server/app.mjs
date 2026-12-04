@@ -1179,6 +1179,28 @@ export async function createApp(options = {}) {
       if (!["grouped", "individual"].includes(input.inboxView)) throw new ApiError(400, "PREFERENCES", "Inbox view must be grouped or individual");
       assign("inboxView", input.inboxView);
     }
+    if (input.readingPane !== undefined) {
+      if (!["right", "bottom", "fill"].includes(input.readingPane)) throw new ApiError(400, "PREFERENCES", "Reading pane must be right, bottom or fill");
+      assign("readingPane", input.readingPane);
+    }
+    if (input.folderPaneWidth !== undefined) {
+      if (!Number.isInteger(input.folderPaneWidth) || input.folderPaneWidth < 200 || input.folderPaneWidth > 360) {
+        throw new ApiError(400, "PREFERENCES", "Folder pane width must be between 200 and 360 pixels");
+      }
+      assign("folderPaneWidth", input.folderPaneWidth);
+    }
+    if (input.readingPaneWidth !== undefined) {
+      if (!Number.isInteger(input.readingPaneWidth) || (input.readingPaneWidth !== 0 && (input.readingPaneWidth < 280 || input.readingPaneWidth > 800))) {
+        throw new ApiError(400, "PREFERENCES", "Reading pane width must be auto or between 280 and 800 pixels");
+      }
+      assign("readingPaneWidth", input.readingPaneWidth);
+    }
+    if (input.bottomPaneSplit !== undefined) {
+      if (!Number.isInteger(input.bottomPaneSplit) || input.bottomPaneSplit < 20 || input.bottomPaneSplit > 80) {
+        throw new ApiError(400, "PREFERENCES", "Bottom reading pane split must be between 20 and 80 percent");
+      }
+      assign("bottomPaneSplit", input.bottomPaneSplit);
+    }
     if (input.cabinetView !== undefined) {
       if (!["list", "tiles", "thumbs"].includes(input.cabinetView)) throw new ApiError(400, "PREFERENCES", "Cabinet view must be list, tiles or thumbs");
       assign("cabinetView", input.cabinetView);
@@ -2042,6 +2064,7 @@ export async function createApp(options = {}) {
         sharing: { externalSharing: true, linkDefault: "view", allowedDomains: [], guestInvites: false },
         dlp: { enabled: MOCK_DLP.enabled, defaultClassification: MOCK_DLP.defaultClassification, labels: MOCK_DLP.labels },
         features: { stickyNotes: true, reactions: true },
+        mailFlow: { messageRecall: true, recallAllowRead: true, recallMaxAgeSeconds: 31536000 },
         office: { enabled: true, internalSharing: true, externalEditing: true, ai: true, dlpOnSave: true, versionRetention: 0 },
         branding: { ...MOCK_BRANDING }
       },
@@ -4069,6 +4092,59 @@ export async function createApp(options = {}) {
           await store.save();
         }
         sendJson(res, 200, { ok: true, changed });
+        return;
+      }
+
+      const messageAction = pathname.match(/^\/api\/messages\/([^/]+)\/(resend|recall)$/);
+      if (messageAction && req.method === "POST") {
+        const message = findMessage(decodeURIComponent(messageAction[1]));
+        const action = messageAction[2];
+        if (!message || message.folder !== "sent" || message.draft) {
+          throw new ApiError(404, action === "resend" ? "RESEND_UNAVAILABLE" : "RECALL_NOT_FOUND", "This sent message is not available");
+        }
+        if (action === "resend") {
+          const age = Date.now() - Date.parse(message.date || 0);
+          if (!Number.isFinite(age) || age > 24 * 60 * 60 * 1000) {
+            throw new ApiError(422, "RESEND_EXPIRED", "This message is more than 24 hours old and can no longer be resent");
+          }
+          if (message.crypto?.encrypted && !message.bodyText && !message.bodyHtml) {
+            throw new ApiError(422, "RESEND_ENCRYPTED", "This message was encrypted in the browser and cannot be reopened for resending");
+          }
+          sendJson(res, 200, {
+            ok: true,
+            message: {
+              id: message.id,
+              fromEmail: message.from?.email || "",
+              toText: (message.to || []).map((person) => person.email).filter(Boolean).join(", "),
+              ccText: (message.cc || []).map((person) => person.email).filter(Boolean).join(", "),
+              bccText: (message.bcc || []).map((person) => person.email).filter(Boolean).join(", "),
+              subject: message.subject || "",
+              bodyText: message.bodyText || "",
+              bodyHtml: message.bodyHtml || "",
+              attachments: Array.isArray(message.attachments) ? message.attachments : [],
+              priority: message.priority || "normal",
+              classification: message.classification || "Internal",
+              receipt: message.receipt === true,
+              delivery: message.delivery === true
+            }
+          });
+          return;
+        }
+        const recipients = [...(message.to || []), ...(message.cc || []), ...(message.bcc || [])];
+        if (!recipients.length) throw new ApiError(422, "RECALL_NO_RECIPIENTS", "This message has no recipients to recall");
+        const internalDomain = String(db.user.email || "").split("@")[1] || "a8m.example";
+        const outcomes = recipients.map((person) => ({
+          email: person.email,
+          outcome: String(person.email || "").toLowerCase().endsWith("@" + internalDomain) ? "removed" : "external",
+          wasRead: false
+        }));
+        const removed = outcomes.filter((entry) => entry.outcome === "removed").length;
+        if (!removed) throw new ApiError(422, "RECALL_NO_LOCAL_RECIPIENTS", "This message has no internal recipients to recall");
+        sendJson(res, 200, {
+          ok: true,
+          status: outcomes.every((entry) => entry.outcome === "removed") ? "complete" : "partial",
+          recipients: outcomes
+        });
         return;
       }
 

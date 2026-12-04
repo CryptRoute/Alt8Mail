@@ -744,16 +744,28 @@ test("regional preferences persist, validate and drive the account payload", asy
       workEnd: "18:00",
       workDays: [1, 2, 3, 4, 5],
       autoAdvance: true,
+      readingPane: "bottom",
+      readingPaneWidth: 440,
+      bottomPaneSplit: 58,
+      folderPaneWidth: 260,
       signature: "Avery Chen\nVP Product · Alt8Mail Berlin"
     }
   });
   assert.equal(patch.status, 200);
   assert.equal(patch.body.preferences.timeZone, "Europe/Berlin");
   assert.equal(patch.body.preferences.timeFormat, "24h");
+  assert.equal(patch.body.preferences.readingPane, "bottom");
+  assert.equal(patch.body.preferences.readingPaneWidth, 440);
+  assert.equal(patch.body.preferences.bottomPaneSplit, 58);
+  assert.equal(patch.body.preferences.folderPaneWidth, 260);
   assert.ok(patch.body.changed.includes("timeZone"));
   const bootstrap = (await client.request("/api/bootstrap")).body;
   assert.equal(bootstrap.user.preferences.language, "de-DE");
   assert.equal(bootstrap.user.preferences.autoAdvance, true);
+  assert.equal(bootstrap.user.preferences.readingPane, "bottom");
+  assert.equal(bootstrap.user.preferences.readingPaneWidth, 440);
+  assert.equal(bootstrap.user.preferences.bottomPaneSplit, 58);
+  assert.equal(bootstrap.user.preferences.folderPaneWidth, 260);
 
   const badZone = await client.request("/api/preferences", {
     method: "PATCH",
@@ -766,6 +778,27 @@ test("regional preferences persist, validate and drive the account payload", asy
     body: { workStart: "18:00", workEnd: "09:00" }
   });
   assert.equal(badHours.status, 400);
+  const badReadingPane = await client.request("/api/preferences", {
+    method: "PATCH",
+    body: { readingPane: "overlay" }
+  });
+  assert.equal(badReadingPane.status, 400);
+  assert.equal(badReadingPane.body.error.code, "PREFERENCES");
+  const badPaneWidth = await client.request("/api/preferences", {
+    method: "PATCH",
+    body: { folderPaneWidth: 80 }
+  });
+  assert.equal(badPaneWidth.status, 400);
+  const badListWidth = await client.request("/api/preferences", {
+    method: "PATCH",
+    body: { readingPaneWidth: 900 }
+  });
+  assert.equal(badListWidth.status, 400);
+  const badBottomSplit = await client.request("/api/preferences", {
+    method: "PATCH",
+    body: { bottomPaneSplit: 90 }
+  });
+  assert.equal(badBottomSplit.status, 400);
 });
 
 test("tasks: create, filter, complete, link and delete an enterprise task", async () => {

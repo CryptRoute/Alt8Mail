@@ -363,6 +363,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messages", s.requireUser(s.getMessages))
 	mux.HandleFunc("PATCH /api/messages/{id}", s.requireUser(s.patchMessage))
 	mux.HandleFunc("POST /api/messages/{id}/recall", s.requireUser(s.recallMessage))
+	mux.HandleFunc("POST /api/messages/{id}/resend", s.requireUser(s.resendMessage))
 	mux.HandleFunc("POST /api/messages/read", s.requireUser(s.markRead))
 	mux.HandleFunc("POST /api/messages/actions", s.requireUser(s.messageActions))
 	mux.HandleFunc("GET /api/messages/{id}/trust", s.requireUser(s.messageTrust))
@@ -916,6 +917,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("mail account load failed", "user", sess.User.ID, "err", accountErr)
 	}
 	policy := s.tenantPolicyFor(ctx, sess.User.TenantID)
+	mailFlow := s.mailFlowSettingsFor(ctx, sess.User.TenantID)
 	readScope, scopeErr := s.resolveMailReadScope(ctx, sess, requestedMailAccountID(r))
 	if scopeErr != nil {
 		writeError(w, http.StatusInternalServerError, "MAIL_ACCOUNT", "Could not resolve the mailbox account")
@@ -1128,6 +1130,11 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 			},
 			"features": map[string]any{
 				"stickyNotes": policy.Features.StickyNotes, "reactions": policy.Features.Reactions,
+			},
+			"mailFlow": map[string]any{
+				"messageRecall":       mailFlow.MessageRecall,
+				"recallAllowRead":     mailFlow.RecallAllowRead,
+				"recallMaxAgeSeconds": mailFlow.RecallMaxAgeSeconds,
 			},
 			"office": map[string]any{
 				"enabled": policy.Office.Enabled, "internalSharing": policy.Office.InternalSharing,
@@ -1639,7 +1646,7 @@ func preferencesFor(user userRecord) map[string]any {
 		"signatureEnabled": true, "signature": "", "autoAdvance": false,
 		"saveCopyEnabled": true, "spellCheckEnabled": true, "autoLoadImages": true,
 		"theme": "system", "accent": "blue", "density": "comfortable",
-		"markReadOnOpen": true, "inboxView": "grouped", "cabinetView": "list", "defaultPriority": "normal", "defaultReceipt": false,
+		"markReadOnOpen": true, "inboxView": "grouped", "readingPane": "right", "readingPaneWidth": 0, "bottomPaneSplit": 50, "folderPaneWidth": 236, "cabinetView": "list", "defaultPriority": "normal", "defaultReceipt": false,
 		"undoSendSeconds": 8, "notifyDesktop": true, "notifySound": false,
 		"notifyCalendar": true, "externalWarnings": true,
 		"composeMode": "html", "composeWidth": "wide", "composePosition": "center",
